@@ -1,47 +1,62 @@
 # Sentry Browser — upstream and compatibility baseline
 
 ## Project goal
+Sentry Browser is a personal Android browser project targeting Android 8.1 (API 27). The goal is a complete, usable browser that prioritizes practical security while preserving ordinary website compatibility and core browsing features. Avoid unrelated features and unnecessary services.
 
-Sentry Browser is a personal Android browser project. The target is Android 8.1 (API 27). The product goal is a complete, usable browser that prioritizes practical security while preserving ordinary website compatibility and core browsing features. Avoid unrelated features and unnecessary services.
+## Pinned upstream source
+- Upstream repository: https://github.com/mozilla-firefox/firefox
+- Android browser application (Fenix): `mobile/android/fenix`
+- Android browser engine/components: GeckoView and Android Components.
+- Tracked upstream branch: `release`
+- Pinned upstream commit: `6adea71a4273defa0fa5ffd899e91a01f730df13`
+- Local checkout path: `upstream/firefox`
 
-## Upstream
-
-- Official Mozilla Firefox source: https://github.com/mozilla-firefox/firefox
-- Firefox for Android (Fenix) application: `mobile/android/fenix`
-- GeckoView and Android Components are the principal reusable Android browser technologies in this upstream.
-- Verified source snapshot: `bf2ea7000c1c2e28e75b0c9935a78f24705d3150`.
-
-This repository is not yet a vendored copy or fork of Mozilla's source. The upstream is recorded here as the candidate technical base; source import and license review are still required.
-
-## Android 8.1 (API 27) compatibility finding
-
-The checked Mozilla source snapshot defines `minSdkVersion: 26` in `mobile/android/android-components/.config.yml`. Fenix's `mobile/android/fenix/app/build.gradle` sets `minSdk config.minSdkVersion`. Therefore API 27 is above the declared minimum SDK in this source snapshot.
-
-This is a positive compatibility signal, not proof that a built APK runs correctly on Android 8.1. We still need to build the exact revision, inspect resolved dependencies and native ABIs, and test installation, startup, TLS/networking, rendering, downloads, and core browsing on an API 27 device/emulator. The same snapshot sets compile SDK 37.2 and target SDK 37; build-tool/JDK requirements must be met by the build environment.
-
-## Official build entry point
-
-Mozilla's Firefox for Android build documentation gives this command from the root of the Firefox source checkout:
+Run the checked-in checkout script from the root of this repository:
 
 ```bash
+bash scripts/checkout-firefox.sh
+```
+
+The script performs a shallow clone of Mozilla's `release` branch and verifies that its HEAD exactly matches the pinned commit. If Mozilla advances the branch, the script stops rather than silently switching the project to unreviewed source. The upstream source is downloaded locally and is not copied into this repository.
+
+## Android 8.1 compatibility finding
+At the pinned revision, `mobile/android/android-components/.config.yml` declares:
+- `minSdkVersion: 26`
+- `compileSdkMajorVersion: 37`
+- `compileSdkMinorVersion: 2`
+- `targetSdkVersion: 37`
+
+Fenix's `mobile/android/fenix/app/build.gradle` uses `minSdk config.minSdkVersion`. Android 8.1 is API 27, one API level above the declared minimum. This is a positive compatibility signal only, not proof of runtime compatibility. The exact revision still needs to be built and tested on API 27, including native ABI availability, installation, startup, TLS/networking, rendering, downloads, and core browsing.
+
+## Official Android build entry point
+From the root of the Mozilla source checkout:
+
+```bash
+./mach bootstrap
 ./mach gradle fenix:assembleDebug
 ```
 
-The documented debug APK output is under `objdir/gradle/build/mobile/android/fenix/app/outputs/apk/debug`. This command has not yet been run in this repository because Mozilla source has not yet been imported.
+Mozilla documents the debug APK output under:
+`objdir/gradle/build/mobile/android/fenix/app/outputs/apk/debug`.
 
-## Initial engineering rules
+The build has not yet been run in this project. A source pin or successful Git commit is not an APK build.
 
-1. Prefer official Mozilla source and release artifacts; record exact upstream commit/tag for every imported baseline.
-2. Keep the application offline-capable for local settings and bookmarks where practical; network access is only needed for browsing and updates.
-3. Do not add account sync, cloud backend, telemetry, encryption features, or other scope-expanding services unless explicitly requested.
-4. Audit upstream telemetry, crash reporting, analytics, permissions, and background services before shipping; do not assume upstream defaults match this project's privacy requirements.
-5. Keep security controls understandable and testable; do not promise protection beyond what the selected GeckoView engine and Android 8.1 platform can provide.
-6. Every implementation change must be built and tested. A successful documentation commit is not an APK build.
+## Licensing and branding
+Mozilla's root `LICENSE` directs readers to `toolkit/content/license.html` for the applicable licensing terms. Mozilla also explicitly states that its trademarks, including the Firefox name and logo, are not granted by the source license. Before distributing a derived build, review the complete license notices for included components, preserve required notices, and use Sentry Browser branding rather than Mozilla/Firefox trademarks or logos.
+
+## Engineering constraints
+1. Keep the upstream revision pinned and update it only through a deliberate reviewed change.
+2. Keep local settings and bookmarks usable offline where practical; network access is for browsing and updates.
+3. Do not add account sync, cloud backend, telemetry, encryption features, or unrelated services unless explicitly requested.
+4. Audit telemetry, crash reporting, analytics, permissions, and background services before shipping; upstream defaults are not assumed to meet this project's privacy requirements.
+5. Keep security controls testable and do not promise protection beyond GeckoView and the Android 8.1 platform.
+6. Build and test every implementation change.
 
 ## Status
-
-- [x] Repository integration branch created.
-- [x] Mozilla source candidate and current minSdk declaration checked.
-- [ ] Import/pin the selected Mozilla source revision and complete license/dependency audit.
-- [ ] Build debug APK.
-- [ ] Test on Android 8.1 (API 27).
+- [x] Integration branch created.
+- [x] Mozilla Firefox for Android/Fenix selected as the standard-browser upstream.
+- [x] Exact Mozilla `release` source revision pinned with a reproducible shallow-checkout script.
+- [x] Pinned revision's Android SDK declarations and Fenix build entry point checked.
+- [ ] Complete source/license/dependency audit.
+- [ ] Bootstrap build environment and compile debug APK.
+- [ ] Install and test on Android 8.1 (API 27).
