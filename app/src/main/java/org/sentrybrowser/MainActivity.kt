@@ -31,7 +31,7 @@ class MainActivity : Activity() {
 
         addressBar = EditText(this).apply {
             hint = "输入网址或搜索内容"
-            singleLine = true
+            setSingleLine(true)
             imeOptions = EditorInfo.IME_ACTION_GO
             setText("https://www.mozilla.org/")
         }
