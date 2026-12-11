@@ -285,9 +285,19 @@ class MainActivity : Activity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        (application as SentryApplication).markActivityStarted()
+    }
+
+    override fun onStop() {
+        (application as SentryApplication).markActivityStopped()
+        super.onStop()
+    }
+
     override fun onResume() {
         super.onResume()
-        val report = (application as SentryApplication).refreshDiagnosticReport()
+        val report = (application as SentryApplication).consumeDiagnosticReport()
         diagnosticReportText?.let { view ->
             if (!report.isNullOrBlank()) {
                 view.text = "检测到运行异常。以下是本机保存的诊断记录：\n\n$report"
@@ -386,7 +396,6 @@ class MainActivity : Activity() {
             browserView.releaseSession()
             session.close()
         }
-        (application as? SentryApplication)?.markActivityStopped()
         super.onDestroy()
     }
 }
