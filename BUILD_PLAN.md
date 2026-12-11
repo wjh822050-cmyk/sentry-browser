@@ -4,12 +4,12 @@
 
 Sentry Browser's initial customization is expected to be in the Fenix Android frontend, application identity, permissions and privacy configuration. We are not planning to modify Gecko's C++ engine at this stage.
 
-Mozilla's current Firefox for Android setup guide distinguishes two bootstrap choices:
+Mozilla's Firefox for Android setup guide distinguishes Artifact Mode from a full native GeckoView build:
 
-- **Option 3 — GeckoView/Firefox for Android Artifact Mode:** downloads prebuilt native/C++ artifacts; faster and uses more bandwidth.
-- **Option 4 — GeckoView/Firefox for Android:** builds GeckoView from source; slower and required when changing or debugging C++.
+- **Artifact Mode:** downloads prebuilt native/C++ artifacts; suitable for Fenix frontend and Java/API work.
+- **Full native build:** compiles GeckoView from source; only needed if changing or debugging native C++.
 
-For the current scope, choose **option 3 (Artifact Mode)** during the interactive bootstrap. Do not select the full native build unless later work actually requires Gecko/C++ changes.
+For this project, use Artifact Mode. The exact pinned source was inspected and the non-interactive choice was verified; do not use the plain application choice, which selects the full native build.
 
 ## Verified setup sequence
 
