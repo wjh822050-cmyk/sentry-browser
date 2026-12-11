@@ -245,6 +245,16 @@ class MainActivity : Activity() {
                 gravity = Gravity.CENTER
                 setPadding(0, dp(8), 0, 0)
             })
+
+            (application as SentryApplication).lastCrashReport?.let { report ->
+                addView(TextView(this@MainActivity).apply {
+                    text = "检测到上次运行发生异常。以下是本机保存的诊断记录：\\n\\n$report"
+                    textSize = 11f
+                    setTextColor(Color.rgb(185, 28, 28))
+                    setTextIsSelectable(true)
+                    setPadding(0, dp(20), 0, 0)
+                })
+            }
         }
     }
 
