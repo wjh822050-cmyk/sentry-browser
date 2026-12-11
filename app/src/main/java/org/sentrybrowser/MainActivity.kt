@@ -75,6 +75,9 @@ class MainActivity : Activity() {
         setContentView(root)
 
         session = GeckoSession()
+        // Required GeckoView workaround (Mozilla Bug 1758212): install a content
+        // delegate before opening the session so the first page is rendered.
+        session.setContentDelegate(object : GeckoSession.ContentDelegate {})
         session.open((application as SentryApplication).geckoRuntime)
         browserView.setSession(session)
         session.loadUri("https://www.mozilla.org/")
