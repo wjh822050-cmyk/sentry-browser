@@ -17,7 +17,6 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
         with:
-          # Use the event ref (branch or PR merge ref), not the raw commit SHA.
           ref: ${{ github.ref }}
 
       - name: Set up JDK 17
@@ -28,12 +27,13 @@ jobs:
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
-        with:
-          # The action expects one SDK package per line.
-          packages: |
-            platform-tools
-            platforms;android-36
-            build-tools;36.0.0
+
+      - name: Install pinned Android SDK packages
+        run: |
+          sdkmanager --install \
+            "platform-tools" \
+            "platforms;android-36" \
+            "build-tools;36.0.0"
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
