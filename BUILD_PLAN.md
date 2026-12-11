@@ -15,23 +15,15 @@ For the current scope, choose **option 3 (Artifact Mode)** during the interactiv
 
 Run from the root of the pinned Firefox source checkout.
 
-Mozilla documents this non-interactive application bootstrap command:
+The exact pinned source revision has now been inspected in `python/mozboot/mozboot/bootstrap.py` and `python/mozboot/mozboot/mach_commands.py`. The safe non-interactive command is:
 
 ```bash
-./mach --no-interactive bootstrap --application-choice="GeckoView/Firefox for Android"
+./mach --no-interactive bootstrap --application-choice="GeckoView/Firefox for Android Artifact Mode" --no-agentic-tools
 ```
 
-**Important distinction:** `--application-choice` selects the Android application toolchain; it does not, by itself, prove that Artifact Mode was selected. Mozilla's setup guide separately instructs developers to choose `3. GeckoView/Firefox for Android Artifact Mode` rather than option 4. Until the exact pinned source's bootstrap behavior is verified, use the interactive bootstrap and explicitly select option 3. Do not silently run a full native build in CI.
+**Important:** use the full application-choice label ending in `Artifact Mode`. In the pinned source, that exact choice maps to `mobile_android_artifact_mode`; bootstrap sets `artifact_mode = True` and the Android mozconfig generator emits `--enable-project=mobile/android`, `--enable-artifact-builds`, and `MOZ_OBJDIR=./objdir-frontend`. The plain choice `GeckoView/Firefox for Android` maps to the full native build and is not correct for this project.
 
-Mozilla's generic Artifact Builds guide documents these `mozconfig` settings:
-
-```bash
-ac_add_options --enable-artifact-builds
-mk_add_options MOZ_OBJDIR=./objdir-frontend
-```
-
-These settings enable prebuilt native artifacts, but the complete Android bootstrap-generated configuration must be preserved; do not replace the generated `mozconfig` with only these two lines.
-
+The `--no-agentic-tools` flag avoids installing optional tools intended for agentic coding. Keep the bootstrap-generated `mozconfig`; do not replace it with a generic artifact-mode snippet.
 Then build the Fenix debug APK:
 
 ```bash
