@@ -46,6 +46,11 @@ class SentryApplication : Application() {
         super.onCreate()
 
         val crashFile = File(filesDir, "last_crash.txt")
+        val activeMarker = File(filesDir, "session_active.flag")
+        if (activeMarker.exists()) {
+            recordDiagnostic("Previous app process ended without a normal Activity shutdown; the app may have crashed or been killed.")
+        }
+        runCatching { activeMarker.writeText(timestamp()) }
         lastCrashReport = runCatching {
             if (crashFile.isFile) crashFile.readText().takeLast(16000) else null
         }.getOrNull()
@@ -69,6 +74,11 @@ class SentryApplication : Application() {
             .crashHandler(GeckoCrashHandlerService::class.java)
             .build()
         geckoRuntime = GeckoRuntime.create(this, runtimeSettings)
+    }
+
+    @Synchronized
+    fun markActivityStopped() {
+        runCatching { File(filesDir, "session_active.flag").delete() }
     }
 
     private fun timestamp(): String =
