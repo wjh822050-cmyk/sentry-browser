@@ -1,6 +1,7 @@
 package org.sentrybrowser
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.graphics.Color
 import android.os.Bundle
 import android.text.InputType
@@ -34,6 +35,7 @@ class MainActivity : Activity() {
     private var canGoBack = false
     private var canGoForward = false
     private var currentUrl: String? = null
+    private var crashDialogShown = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -294,6 +296,18 @@ class MainActivity : Activity() {
                 view.visibility = View.GONE
             }
         }
+        if (!report.isNullOrBlank() && !crashDialogShown && !isFinishing) {
+            crashDialogShown = true
+            AlertDialog.Builder(this)
+                .setTitle("哨兵浏览器检测到上次异常退出")
+                .setMessage("浏览器上次运行未能正常结束。已保存本机诊断记录，可复制后提供给开发者定位问题。\n\n" + report.takeLast(6000))
+                .setPositiveButton("知道了", null)
+                .setNeutralButton("复制诊断记录") { _, _ ->
+                    val clipboard = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                    clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Sentry Browser crash report", report))
+                }
+                .show()
+        }
     }
 
     private fun showEngineFailure(message: String) {
@@ -372,6 +386,7 @@ class MainActivity : Activity() {
             browserView.releaseSession()
             session.close()
         }
+        (application as? SentryApplication)?.markActivityStopped()
         super.onDestroy()
     }
 }
