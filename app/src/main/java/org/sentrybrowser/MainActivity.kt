@@ -1,12 +1,20 @@
 package org.sentrybrowser
 
 import android.app.Activity
+import android.graphics.Color
 import android.os.Bundle
+import android.text.InputType
 import android.view.Gravity
+import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.widget.Button
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.TextView
+import org.mozilla.geckoview.AllowOrDeny
+import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.GeckoView
 import java.net.URLEncoder
@@ -15,57 +23,127 @@ import java.nio.charset.StandardCharsets
 class MainActivity : Activity() {
     private lateinit var addressBar: EditText
     private lateinit var session: GeckoSession
+    private lateinit var browserView: GeckoView
+    private lateinit var homePanel: LinearLayout
+    private lateinit var progressBar: ProgressBar
+    private lateinit var backButton: Button
+    private lateinit var forwardButton: Button
+
+    private var canGoBack = false
+    private var canGoForward = false
+    private var currentUrl: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(8, 8, 8, 0)
+            setBackgroundColor(Color.WHITE)
         }
 
-        val toolbar = LinearLayout(this).apply {
+        val navigationBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(dp(6), dp(4), dp(6), dp(4))
+            setBackgroundColor(Color.rgb(245, 247, 250))
+        }
+
+        backButton = createToolbarButton("后退", "后退")
+        forwardButton = createToolbarButton("前进", "前进")
+        val homeButton = createToolbarButton("主页", "主页")
+        val reloadButton = createToolbarButton("刷新", "刷新")
+
+        backButton.isEnabled = false
+        forwardButton.isEnabled = false
+        backButton.setOnClickListener {
+            if (canGoBack) session.goBack()
+        }
+        forwardButton.setOnClickListener {
+            if (canGoForward) session.goForward()
+        }
+        homeButton.setOnClickListener { goHome() }
+        reloadButton.setOnClickListener {
+            if (currentUrl != null) session.reload(GeckoSession.LOAD_FLAGS_NONE)
+        }
+
+        listOf(backButton, forwardButton, homeButton, reloadButton).forEach { button ->
+            navigationBar.addView(
+                button,
+                LinearLayout.LayoutParams(0, dp(42), 1f).apply {
+                    marginStart = dp(2)
+                    marginEnd = dp(2)
+                }
+            )
+        }
+
+        val addressRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(8), dp(4), dp(8), dp(6))
+            setBackgroundColor(Color.rgb(245, 247, 250))
         }
 
         addressBar = EditText(this).apply {
             hint = "输入网址或搜索内容"
             setSingleLine(true)
+            inputType = InputType.TYPE_CLASS_TEXT
             imeOptions = EditorInfo.IME_ACTION_GO
-            setText("https://www.mozilla.org/")
+            textSize = 16f
+            setPadding(dp(12), 0, dp(12), 0)
         }
 
-        val goButton = Button(this).apply {
-            text = "前往"
-            setOnClickListener { loadAddress() }
-        }
+        val goButton = createToolbarButton("打开", "打开网址或搜索")
+        goButton.setOnClickListener { loadAddress() }
 
-        addressBar.setOnEditorActionListener { _, actionId, _ ->
-            if (actionId == EditorInfo.IME_ACTION_GO) {
-                loadAddress()
-                true
-            } else {
-                false
-            }
-        }
-
-        toolbar.addView(
+        addressRow.addView(
             addressBar,
-            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            LinearLayout.LayoutParams(0, dp(48), 1f).apply {
+                marginEnd = dp(6)
+            }
         )
-        toolbar.addView(
+        addressRow.addView(
             goButton,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
+            LinearLayout.LayoutParams(dp(68), dp(44))
+        )
+
+        progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            progress = 0
+            visibility = View.GONE
+        }
+
+        val browserContainer = FrameLayout(this)
+        browserView = GeckoView(this).apply {
+            visibility = View.INVISIBLE
+        }
+        homePanel = createHomePanel()
+
+        browserContainer.addView(
+            browserView,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
+        browserContainer.addView(
+            homePanel,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
             )
         )
 
-        val browserView = GeckoView(this)
-        root.addView(toolbar)
+        root.addView(navigationBar)
+        root.addView(addressRow)
         root.addView(
-            browserView,
+            progressBar,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(3)
+            )
+        )
+        root.addView(
+            browserContainer,
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 0,
@@ -75,12 +153,111 @@ class MainActivity : Activity() {
         setContentView(root)
 
         session = GeckoSession()
-        // Required GeckoView workaround (Mozilla Bug 1758212): install a content
-        // delegate before opening the session so the first page is rendered.
+        // GeckoView requires a content delegate before the session is opened.
         session.setContentDelegate(object : GeckoSession.ContentDelegate {})
+
+        session.setNavigationDelegate(object : GeckoSession.NavigationDelegate {
+            override fun onCanGoBack(session: GeckoSession, canGoBack: Boolean) {
+                this@MainActivity.canGoBack = canGoBack
+                backButton.isEnabled = canGoBack
+            }
+
+            override fun onCanGoForward(session: GeckoSession, canGoForward: Boolean) {
+                this@MainActivity.canGoForward = canGoForward
+                forwardButton.isEnabled = canGoForward
+            }
+
+            override fun onLoadRequest(
+                session: GeckoSession,
+                request: GeckoSession.NavigationDelegate.LoadRequest
+            ): GeckoResult<AllowOrDeny>? {
+                // This first version has one tab, so open target=_blank links in the current tab.
+                if (request.target == GeckoSession.NavigationDelegate.TARGET_WINDOW_NEW) {
+                    val uri = request.uri
+                    if (uri.startsWith("https://", ignoreCase = true) ||
+                        uri.startsWith("http://", ignoreCase = true)
+                    ) {
+                        openInCurrentTab(uri)
+                    }
+                    return GeckoResult.deny()
+                }
+                return null
+            }
+        })
+
+        session.setProgressDelegate(object : GeckoSession.ProgressDelegate {
+            override fun onPageStart(session: GeckoSession, url: String) {
+                if (url == "about:blank") {
+                    showHomePanel()
+                } else {
+                    currentUrl = url
+                    addressBar.setText(url)
+                    addressBar.setSelection(addressBar.text.length)
+                    homePanel.visibility = View.GONE
+                    browserView.visibility = View.VISIBLE
+                }
+                progressBar.visibility = View.VISIBLE
+            }
+
+            override fun onPageStop(session: GeckoSession, success: Boolean) {
+                progressBar.visibility = View.GONE
+                progressBar.progress = 0
+            }
+
+            override fun onProgressChange(session: GeckoSession, progress: Int) {
+                progressBar.progress = progress
+            }
+        })
+
         session.open((application as SentryApplication).geckoRuntime)
         browserView.setSession(session)
-        session.loadUri("https://www.mozilla.org/")
+
+        // Start on the browser's own home screen instead of forcing a demo website to open.
+        showHomePanel()
+    }
+
+    private fun createHomePanel(): LinearLayout {
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(24), dp(24), dp(24), dp(24))
+            setBackgroundColor(Color.WHITE)
+
+            addView(TextView(this@MainActivity).apply {
+                text = "哨兵浏览器"
+                textSize = 28f
+                setTextColor(Color.rgb(31, 41, 55))
+                gravity = Gravity.CENTER
+            })
+
+            addView(TextView(this@MainActivity).apply {
+                text = "输入网址或搜索内容，开始浏览。"
+                textSize = 16f
+                setTextColor(Color.rgb(100, 116, 139))
+                gravity = Gravity.CENTER
+                setPadding(0, dp(12), 0, 0)
+            })
+
+            addView(TextView(this@MainActivity).apply {
+                text = "基于 Mozilla Gecko 浏览引擎"
+                textSize = 13f
+                setTextColor(Color.rgb(148, 163, 184))
+                gravity = Gravity.CENTER
+                setPadding(0, dp(8), 0, 0)
+            })
+        }
+    }
+
+    private fun createToolbarButton(label: String, description: String): Button {
+        return Button(this).apply {
+            text = label
+            contentDescription = description
+            isAllCaps = false
+            minWidth = 0
+            minHeight = 0
+            setPadding(dp(4), 0, dp(4), 0)
+            textSize = 14f
+        }
     }
 
     private fun loadAddress() {
@@ -95,6 +272,48 @@ class MainActivity : Activity() {
                 URLEncoder.encode(raw, StandardCharsets.UTF_8.name())
         }
 
-        session.loadUri(target)
+        openInCurrentTab(target)
+    }
+
+    private fun openInCurrentTab(uri: String) {
+        homePanel.visibility = View.GONE
+        browserView.visibility = View.VISIBLE
+        currentUrl = uri
+        session.loadUri(uri)
+    }
+
+    private fun goHome() {
+        showHomePanel()
+        session.loadUri("about:blank")
+    }
+
+    private fun showHomePanel() {
+        currentUrl = null
+        addressBar.setText("")
+        homePanel.visibility = View.VISIBLE
+        browserView.visibility = View.INVISIBLE
+        progressBar.visibility = View.GONE
+        progressBar.progress = 0
+    }
+
+    private fun dp(value: Int): Int {
+        return (value * resources.displayMetrics.density + 0.5f).toInt()
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onBackPressed() {
+        if (canGoBack) {
+            session.goBack()
+        } else {
+            super.onBackPressed()
+        }
+    }
+
+    override fun onDestroy() {
+        if (::session.isInitialized) {
+            browserView.releaseSession()
+            session.close()
+        }
+        super.onDestroy()
     }
 }
