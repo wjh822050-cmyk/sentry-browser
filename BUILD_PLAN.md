@@ -24,6 +24,7 @@ The exact pinned source revision has now been inspected in `python/mozboot/mozbo
 **Important:** use the full application-choice label ending in `Artifact Mode`. In the pinned source, that exact choice maps to `mobile_android_artifact_mode`; bootstrap sets `artifact_mode = True` and the Android mozconfig generator emits `--enable-project=mobile/android`, `--enable-artifact-builds`, and `MOZ_OBJDIR=./objdir-frontend`. The plain choice `GeckoView/Firefox for Android` maps to the full native build and is not correct for this project.
 
 The `--no-agentic-tools` flag avoids installing optional tools intended for agentic coding. Keep the bootstrap-generated `mozconfig`; do not replace it with a generic artifact-mode snippet.
+
 Then build the Fenix debug APK:
 
 ```bash
