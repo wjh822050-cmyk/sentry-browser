@@ -271,14 +271,15 @@ class MainActivity : Activity() {
             }
             addView(engineFailureText)
 
-            diagnosticReportText = TextView(this@MainActivity).apply {
+            val reportView = TextView(this@MainActivity).apply {
                 textSize = 11f
                 setTextColor(Color.rgb(185, 28, 28))
                 setTextIsSelectable(true)
                 visibility = View.GONE
                 setPadding(0, dp(20), 0, 0)
             }
-            addView(diagnosticReportText)
+            diagnosticReportText = reportView
+            addView(reportView)
         }
     }
 
