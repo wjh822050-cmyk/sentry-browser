@@ -1,9 +1,10 @@
 package org.sentrybrowser
 
-import android.app.Application
 import android.app.ActivityManager
+import android.app.Application
 import android.app.ApplicationExitInfo
 import android.os.Build
+import android.os.Process
 import org.mozilla.geckoview.GeckoRuntime
 import org.mozilla.geckoview.GeckoRuntimeSettings
 import java.io.File
@@ -50,6 +51,10 @@ class SentryApplication : Application() {
     override fun onCreate() {
         super.onCreate()
 
+        // GeckoRuntime belongs only to the browser's main process. The crash
+        // handler runs in :gecko_crash_handler and must not create another runtime.
+        if (currentProcessName() != packageName) return
+
         val crashFile = File(filesDir, "last_crash.txt")
         val activeMarker = File(filesDir, "session_active.flag")
         if (activeMarker.exists()) {
@@ -57,13 +62,12 @@ class SentryApplication : Application() {
             val exitDetails = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 readPreviousProcessExit(previousStartMillis)
             } else {
-                null
+                "Android process-exit history is unavailable below Android 11."
             }
-            recordDiagnostic(
-                exitDetails ?: "Previous app process ended while its Activity was visible; Android did not provide a detailed exit reason."
-            )
+            recordDiagnostic(exitDetails)
             runCatching { activeMarker.delete() }
         }
+
         lastCrashReport = runCatching {
             if (crashFile.isFile) crashFile.readText().takeLast(16000) else null
         }.getOrNull()
@@ -91,7 +95,9 @@ class SentryApplication : Application() {
 
     @Synchronized
     fun markActivityStarted() {
-        runCatching { File(filesDir, "session_active.flag").writeText(System.currentTimeMillis().toString()) }
+        runCatching {
+            File(filesDir, "session_active.flag").writeText(System.currentTimeMillis().toString())
+        }
     }
 
     @Synchronized
@@ -99,36 +105,75 @@ class SentryApplication : Application() {
         runCatching { File(filesDir, "session_active.flag").delete() }
     }
 
-    private fun readPreviousProcessExit(previousStartMillis: Long?): String? {
-        if (previousStartMillis == null) return null
+    private fun currentProcessName(): String {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            return getProcessName()
+        }
+        val manager = getSystemService(ActivityManager::class.java)
+        return manager.runningAppProcesses
+            ?.firstOrNull { it.pid == Process.myPid() }
+            ?.processName
+            ?: packageName
+    }
+
+    private fun readPreviousProcessExit(previousStartMillis: Long?): String {
         return runCatching {
             val manager = getSystemService(ActivityManager::class.java)
-            val exitInfo = manager.getHistoricalProcessExitReasons(packageName, 0, 10)
-                .firstOrNull {
-                    it.processName == packageName && it.timestamp >= previousStartMillis
-                } ?: return@runCatching null
+            val exits = manager.getHistoricalProcessExitReasons(packageName, 0, 20)
+                .filter { it.processName == packageName }
+            val exitInfo = if (previousStartMillis != null) {
+                exits.firstOrNull { it.timestamp >= previousStartMillis }
+            } else {
+                null
+            } ?: exits.firstOrNull()
+
+            if (exitInfo == null) {
+                return@runCatching "Android process-exit history returned no record for the browser main process. " +
+                    "Active-session marker: ${previousStartMillis ?: "unreadable"}; records returned: ${exits.size}."
+            }
+
             val reason = when (exitInfo.reason) {
+                ApplicationExitInfo.REASON_EXIT_SELF -> "EXIT_SELF"
+                ApplicationExitInfo.REASON_SIGNALED -> "SIGNALED"
+                ApplicationExitInfo.REASON_LOW_MEMORY -> "LOW_MEMORY"
                 ApplicationExitInfo.REASON_CRASH -> "CRASH"
                 ApplicationExitInfo.REASON_CRASH_NATIVE -> "CRASH_NATIVE"
                 ApplicationExitInfo.REASON_ANR -> "ANR"
-                ApplicationExitInfo.REASON_LOW_MEMORY -> "LOW_MEMORY"
-                ApplicationExitInfo.REASON_SIGNALED -> "SIGNALED"
-                ApplicationExitInfo.REASON_EXIT_SELF -> "EXIT_SELF"
+                ApplicationExitInfo.REASON_INITIALIZATION_FAILURE -> "INITIALIZATION_FAILURE"
+                ApplicationExitInfo.REASON_PERMISSION_CHANGE -> "PERMISSION_CHANGE"
+                ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE -> "EXCESSIVE_RESOURCE_USAGE"
                 ApplicationExitInfo.REASON_USER_REQUESTED -> "USER_REQUESTED"
                 ApplicationExitInfo.REASON_USER_STOPPED -> "USER_STOPPED"
                 ApplicationExitInfo.REASON_DEPENDENCY_DIED -> "DEPENDENCY_DIED"
-                ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE -> "EXCESSIVE_RESOURCE_USAGE"
-                ApplicationExitInfo.REASON_INITIALIZATION_FAILURE -> "INITIALIZATION_FAILURE"
-                ApplicationExitInfo.REASON_PERMISSION_CHANGE -> "PERMISSION_CHANGE"
-                else -> "OTHER(" + exitInfo.reason + ")"
+                else -> "OTHER(${exitInfo.reason})"
             }
+
+            val traceResult = runCatching {
+                val input = exitInfo.traceInputStream ?: return@runCatching "No system trace stream was provided."
+                val traceFile = File(filesDir, "android-exit-trace-${exitInfo.timestamp}.bin")
+                input.use { source ->
+                    FileOutputStream(traceFile).use { output ->
+                        source.copyTo(output)
+                        output.fd.sync()
+                    }
+                }
+                "System trace saved locally as ${traceFile.name} (${traceFile.length()} bytes)."
+            }.getOrElse { error ->
+                "System trace read failed: ${error.javaClass.simpleName}: ${error.message}"
+            }
+
             "Android process exit report\n" +
-                "Process: " + exitInfo.processName + "\n" +
-                "Exit time: " + Date(exitInfo.timestamp) + "\n" +
-                "Reason: " + reason + "\n" +
-                "Description: " + (exitInfo.description ?: "not provided") + "\n" +
-                "Importance before exit: " + exitInfo.importance
-        }.getOrNull()
+                "Process: ${exitInfo.processName}\n" +
+                "Exit time: ${Date(exitInfo.timestamp)}\n" +
+                "Reason: $reason\n" +
+                "Matched active session: ${previousStartMillis != null && exitInfo.timestamp >= previousStartMillis}\n" +
+                "Session marker: ${previousStartMillis ?: "unreadable"}\n" +
+                "Description: ${exitInfo.description ?: "not provided"}\n" +
+                "Importance before exit: ${exitInfo.importance}\n" +
+                traceResult
+        }.getOrElse { error ->
+            "Could not read Android process-exit history: ${error.javaClass.simpleName}: ${error.message}"
+        }
     }
 
     private fun timestamp(): String =
