@@ -28,17 +28,17 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
 
-      - name: Install pinned Android SDK packages
+      - name: Install Android API 37 SDK packages
         run: |
-          sdkmanager --install \
+          sdkmanager --channel=3 --install \
             "platform-tools" \
-            "platforms;android-36" \
-            "build-tools;36.0.0"
+            "platforms;android-37.0" \
+            "build-tools;37.0.0"
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.13'
+          gradle-version: '9.6.0'
 
       - name: Build debug APK
         run: gradle --no-daemon --stacktrace :app:assembleDebug
