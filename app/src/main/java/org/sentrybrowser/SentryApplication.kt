@@ -34,12 +34,14 @@ class SentryApplication : Application() {
     }
 
     @Synchronized
-    fun refreshDiagnosticReport(): String? {
-        lastCrashReport = runCatching {
+    fun consumeDiagnosticReport(): String? {
+        val report = lastCrashReport ?: runCatching {
             val file = File(filesDir, "last_crash.txt")
             if (file.isFile) file.readText().takeLast(16000) else null
         }.getOrNull()
-        return lastCrashReport
+        lastCrashReport = null
+        runCatching { File(filesDir, "last_crash.txt").delete() }
+        return report
     }
 
     override fun onCreate() {
@@ -48,9 +50,9 @@ class SentryApplication : Application() {
         val crashFile = File(filesDir, "last_crash.txt")
         val activeMarker = File(filesDir, "session_active.flag")
         if (activeMarker.exists()) {
-            recordDiagnostic("Previous app process ended without a normal Activity shutdown; the app may have crashed or been killed.")
+            recordDiagnostic("Previous app process ended while its Activity was visible; it may have crashed or been terminated.")
+            runCatching { activeMarker.delete() }
         }
-        runCatching { activeMarker.writeText(timestamp()) }
         lastCrashReport = runCatching {
             if (crashFile.isFile) crashFile.readText().takeLast(16000) else null
         }.getOrNull()
@@ -74,6 +76,11 @@ class SentryApplication : Application() {
             .crashHandler(GeckoCrashHandlerService::class.java)
             .build()
         geckoRuntime = GeckoRuntime.create(this, runtimeSettings)
+    }
+
+    @Synchronized
+    fun markActivityStarted() {
+        runCatching { File(filesDir, "session_active.flag").writeText(timestamp()) }
     }
 
     @Synchronized
