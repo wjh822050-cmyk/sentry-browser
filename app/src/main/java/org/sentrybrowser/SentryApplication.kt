@@ -18,6 +18,23 @@ class SentryApplication : Application() {
     var lastCrashReport: String? = null
         private set
 
+    @Synchronized
+    fun recordDiagnostic(event: String) {
+        val timestamp = SimpleDateFormat(
+            "yyyy-MM-dd HH:mm:ss z",
+            Locale.US
+        ).format(Date())
+        val entry = "\\n[$timestamp] $event\\n"
+        val crashFile = File(filesDir, "last_crash.txt")
+        runCatching {
+            FileOutputStream(crashFile, true).use { stream ->
+                stream.write(entry.toByteArray(Charsets.UTF_8))
+                stream.fd.sync()
+            }
+            lastCrashReport = (lastCrashReport.orEmpty() + entry).takeLast(12000)
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
 
