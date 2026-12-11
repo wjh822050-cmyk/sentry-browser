@@ -13,14 +13,24 @@ For the current scope, choose **option 3 (Artifact Mode)** during the interactiv
 
 ## Verified setup sequence
 
-Run from the root of the pinned Firefox source checkout:
+Run from the root of the pinned Firefox source checkout.
+
+Mozilla documents this non-interactive application bootstrap command:
 
 ```bash
-./mach bootstrap
+./mach --no-interactive bootstrap --application-choice="GeckoView/Firefox for Android"
 ```
 
-Select:
-`3. GeckoView/Firefox for Android Artifact Mode`
+**Important distinction:** `--application-choice` selects the Android application toolchain; it does not, by itself, prove that Artifact Mode was selected. Mozilla's setup guide separately instructs developers to choose `3. GeckoView/Firefox for Android Artifact Mode` rather than option 4. Until the exact pinned source's bootstrap behavior is verified, use the interactive bootstrap and explicitly select option 3. Do not silently run a full native build in CI.
+
+Mozilla's generic Artifact Builds guide documents these `mozconfig` settings:
+
+```bash
+ac_add_options --enable-artifact-builds
+mk_add_options MOZ_OBJDIR=./objdir-frontend
+```
+
+These settings enable prebuilt native artifacts, but the complete Android bootstrap-generated configuration must be preserved; do not replace the generated `mozconfig` with only these two lines.
 
 Then build the Fenix debug APK:
 
@@ -44,7 +54,7 @@ Mozilla's mobile build guide recommends:
 - SSD storage, because compilation is CPU- and I/O-intensive;
 - fast broadband, because the repository and development environment are large.
 
-A hosted CI runner with limited free disk/RAM should not be assumed capable of a complete Fenix build. First establish a successful local/adequately provisioned build environment; then decide whether CI can reproduce it without exhausting storage or time.
+Current GitHub-hosted standard Linux runner specifications list 4 CPUs, 16 GB RAM and 14 GB SSD for public repositories (private-repository standard runners list 2 CPUs, 8 GB RAM and 14 GB SSD). The 14 GB disk limit is a serious constraint for a Firefox source checkout plus bootstrap dependencies and downloaded artifacts. A GitHub-hosted runner should not be treated as a dependable full-build host without a measured disk-space trial. First establish a successful build on a machine with adequate SSD capacity; then evaluate CI or a self-hosted runner.
 
 ## Android 8.1 device target
 
@@ -67,6 +77,8 @@ This does not replace testing the actual Sentry Browser APK on the target device
 - Mozilla: [Firefox for Android setup and bootstrap](https://firefox-source-docs.mozilla.org/mobile/android/index.html)
 - Mozilla: [Building Firefox for Android](https://firefox-source-docs.mozilla.org/mobile/android/fenix.html)
 - Mozilla: [Firefox for Mobile Devices — build requirements](https://firefox-source-docs.mozilla.org/contributing/build/building_mobile_firefox.html)
+- Mozilla: [Understanding Artifact Builds](https://firefox-source-docs.mozilla.org/contributing/build/artifact_builds.html)
+- GitHub: [GitHub-hosted runners reference](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)
 - Mozilla: [GeckoView minimum system requirements](https://wiki.mozilla.org/Mobile/GeckoView)
 
 ## Current limitation
