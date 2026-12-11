@@ -1,10 +1,11 @@
 plugins {
     id("com.android.application")
+    id("org.jetbrains.kotlin.android")
 }
 
 android {
     namespace = "org.sentrybrowser"
-    compileSdk = 37
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "org.sentrybrowser"
@@ -19,11 +20,22 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
+    kotlinOptions {
+        jvmTarget = "17"
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
         }
     }
+}
+
+configurations.configureEach {
+    resolutionStrategy.force(
+        "androidx.core:core:1.18.0",
+        "androidx.core:core-ktx:1.18.0"
+    )
 }
 
 dependencies {
