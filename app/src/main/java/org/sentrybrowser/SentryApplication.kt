@@ -2,6 +2,7 @@ package org.sentrybrowser
 
 import android.app.Application
 import org.mozilla.geckoview.GeckoRuntime
+import org.mozilla.geckoview.GeckoRuntimeSettings
 import java.io.File
 import java.io.FileOutputStream
 import java.io.PrintWriter
@@ -20,19 +21,25 @@ class SentryApplication : Application() {
 
     @Synchronized
     fun recordDiagnostic(event: String) {
-        val timestamp = SimpleDateFormat(
-            "yyyy-MM-dd HH:mm:ss z",
-            Locale.US
-        ).format(Date())
-        val entry = "\\n[$timestamp] $event\\n"
+        val timestamp = timestamp()
+        val entry = "\n[$timestamp] $event\n"
         val crashFile = File(filesDir, "last_crash.txt")
         runCatching {
             FileOutputStream(crashFile, true).use { stream ->
                 stream.write(entry.toByteArray(Charsets.UTF_8))
                 stream.fd.sync()
             }
-            lastCrashReport = (lastCrashReport.orEmpty() + entry).takeLast(12000)
+            lastCrashReport = (lastCrashReport.orEmpty() + entry).takeLast(16000)
         }
+    }
+
+    @Synchronized
+    fun refreshDiagnosticReport(): String? {
+        lastCrashReport = runCatching {
+            val file = File(filesDir, "last_crash.txt")
+            if (file.isFile) file.readText().takeLast(16000) else null
+        }.getOrNull()
+        return lastCrashReport
     }
 
     override fun onCreate() {
@@ -40,7 +47,7 @@ class SentryApplication : Application() {
 
         val crashFile = File(filesDir, "last_crash.txt")
         lastCrashReport = runCatching {
-            if (crashFile.isFile) crashFile.readText() else null
+            if (crashFile.isFile) crashFile.readText().takeLast(16000) else null
         }.getOrNull()
 
         val previousHandler = Thread.getDefaultUncaughtExceptionHandler()
@@ -49,11 +56,7 @@ class SentryApplication : Application() {
                 val trace = StringWriter().also { writer ->
                     throwable.printStackTrace(PrintWriter(writer))
                 }.toString()
-                val timestamp = SimpleDateFormat(
-                    "yyyy-MM-dd HH:mm:ss z",
-                    Locale.US
-                ).format(Date())
-                val report = "Sentry Browser fatal exception\nTime: $timestamp\nThread: ${thread.name}\n\n$trace"
+                val report = "Sentry Browser fatal exception\nTime: ${timestamp()}\nThread: ${thread.name}\n\n$trace"
                 FileOutputStream(crashFile, false).use { stream ->
                     stream.write(report.toByteArray(Charsets.UTF_8))
                     stream.fd.sync()
@@ -62,6 +65,12 @@ class SentryApplication : Application() {
             previousHandler?.uncaughtException(thread, throwable)
         }
 
-        geckoRuntime = GeckoRuntime.create(this)
+        val runtimeSettings = GeckoRuntimeSettings.Builder()
+            .crashHandler(GeckoCrashHandlerService::class.java)
+            .build()
+        geckoRuntime = GeckoRuntime.create(this, runtimeSettings)
     }
+
+    private fun timestamp(): String =
+        SimpleDateFormat("yyyy-MM-dd HH:mm:ss z", Locale.US).format(Date())
 }
