@@ -1,11 +1,10 @@
 plugins {
     id("com.android.application")
-    id("org.jetbrains.kotlin.android")
 }
 
 android {
     namespace = "org.sentrybrowser"
-    compileSdk = 36
+    compileSdk = 37
 
     defaultConfig {
         applicationId = "org.sentrybrowser"
@@ -31,13 +30,6 @@ android {
     }
 }
 
-configurations.configureEach {
-    resolutionStrategy.force(
-        "androidx.core:core:1.18.0",
-        "androidx.core:core-ktx:1.18.0"
-    )
-}
-
 dependencies {
-    implementation("org.mozilla.geckoview:geckoview:161.0.20261130185826")
+    implementation("org.mozilla.geckoview:geckoview:162.0.20261204170453")
 }
