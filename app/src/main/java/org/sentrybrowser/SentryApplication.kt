@@ -1,6 +1,9 @@
 package org.sentrybrowser
 
 import android.app.Application
+import android.app.ActivityManager
+import android.app.ApplicationExitInfo
+import android.os.Build
 import org.mozilla.geckoview.GeckoRuntime
 import org.mozilla.geckoview.GeckoRuntimeSettings
 import java.io.File
@@ -50,7 +53,15 @@ class SentryApplication : Application() {
         val crashFile = File(filesDir, "last_crash.txt")
         val activeMarker = File(filesDir, "session_active.flag")
         if (activeMarker.exists()) {
-            recordDiagnostic("Previous app process ended while its Activity was visible; it may have crashed or been terminated.")
+            val previousStartMillis = activeMarker.readText().trim().toLongOrNull()
+            val exitDetails = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                readPreviousProcessExit(previousStartMillis)
+            } else {
+                null
+            }
+            recordDiagnostic(
+                exitDetails ?: "Previous app process ended while its Activity was visible; Android did not provide a detailed exit reason."
+            )
             runCatching { activeMarker.delete() }
         }
         lastCrashReport = runCatching {
@@ -80,12 +91,44 @@ class SentryApplication : Application() {
 
     @Synchronized
     fun markActivityStarted() {
-        runCatching { File(filesDir, "session_active.flag").writeText(timestamp()) }
+        runCatching { File(filesDir, "session_active.flag").writeText(System.currentTimeMillis().toString()) }
     }
 
     @Synchronized
     fun markActivityStopped() {
         runCatching { File(filesDir, "session_active.flag").delete() }
+    }
+
+    private fun readPreviousProcessExit(previousStartMillis: Long?): String? {
+        if (previousStartMillis == null) return null
+        return runCatching {
+            val manager = getSystemService(ActivityManager::class.java)
+            val exitInfo = manager.getHistoricalProcessExitReasons(packageName, 0, 10)
+                .firstOrNull {
+                    it.processName == packageName && it.timestamp >= previousStartMillis
+                } ?: return@runCatching null
+            val reason = when (exitInfo.reason) {
+                ApplicationExitInfo.REASON_CRASH -> "CRASH"
+                ApplicationExitInfo.REASON_CRASH_NATIVE -> "CRASH_NATIVE"
+                ApplicationExitInfo.REASON_ANR -> "ANR"
+                ApplicationExitInfo.REASON_LOW_MEMORY -> "LOW_MEMORY"
+                ApplicationExitInfo.REASON_SIGNALED -> "SIGNALED"
+                ApplicationExitInfo.REASON_EXIT_SELF -> "EXIT_SELF"
+                ApplicationExitInfo.REASON_USER_REQUESTED -> "USER_REQUESTED"
+                ApplicationExitInfo.REASON_USER_STOPPED -> "USER_STOPPED"
+                ApplicationExitInfo.REASON_DEPENDENCY_DIED -> "DEPENDENCY_DIED"
+                ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE -> "EXCESSIVE_RESOURCE_USAGE"
+                ApplicationExitInfo.REASON_INITIALIZATION_FAILURE -> "INITIALIZATION_FAILURE"
+                ApplicationExitInfo.REASON_PERMISSION_CHANGE -> "PERMISSION_CHANGE"
+                else -> "OTHER(" + exitInfo.reason + ")"
+            }
+            "Android process exit report\n" +
+                "Process: " + exitInfo.processName + "\n" +
+                "Exit time: " + Date(exitInfo.timestamp) + "\n" +
+                "Reason: " + reason + "\n" +
+                "Description: " + (exitInfo.description ?: "not provided") + "\n" +
+                "Importance before exit: " + exitInfo.importance
+        }.getOrNull()
     }
 
     private fun timestamp(): String =
