@@ -28,6 +28,7 @@ class MainActivity : Activity() {
     private lateinit var progressBar: ProgressBar
     private lateinit var backButton: Button
     private lateinit var forwardButton: Button
+    private lateinit var engineFailureText: TextView
 
     private var canGoBack = false
     private var canGoForward = false
@@ -154,7 +155,21 @@ class MainActivity : Activity() {
 
         session = GeckoSession()
         // GeckoView requires a content delegate before the session is opened.
-        session.setContentDelegate(object : GeckoSession.ContentDelegate {})
+        session.setContentDelegate(object : GeckoSession.ContentDelegate {
+            override fun onCrash(session: GeckoSession) {
+                (application as SentryApplication).recordDiagnostic(
+                    "GeckoView content process crashed while a page was open."
+                )
+                showEngineFailure("浏览引擎内容进程发生崩溃。诊断记录已保存在本机。")
+            }
+
+            override fun onKill(session: GeckoSession) {
+                (application as SentryApplication).recordDiagnostic(
+                    "GeckoView content process was killed by the system."
+                )
+                showEngineFailure("浏览引擎内容进程被系统终止。诊断记录已保存在本机。")
+            }
+        })
 
         session.setNavigationDelegate(object : GeckoSession.NavigationDelegate {
             override fun onCanGoBack(session: GeckoSession, canGoBack: Boolean) {
@@ -246,6 +261,15 @@ class MainActivity : Activity() {
                 setPadding(0, dp(8), 0, 0)
             })
 
+            engineFailureText = TextView(this@MainActivity).apply {
+                textSize = 14f
+                setTextColor(Color.rgb(185, 28, 28))
+                gravity = Gravity.CENTER
+                visibility = View.GONE
+                setPadding(0, dp(18), 0, 0)
+            }
+            addView(engineFailureText)
+
             (application as SentryApplication).lastCrashReport?.let { report ->
                 addView(TextView(this@MainActivity).apply {
                     text = "检测到上次运行发生异常。以下是本机保存的诊断记录：\\n\\n$report"
@@ -255,6 +279,16 @@ class MainActivity : Activity() {
                     setPadding(0, dp(20), 0, 0)
                 })
             }
+        }
+    }
+
+    private fun showEngineFailure(message: String) {
+        runOnUiThread {
+            engineFailureText.text = message
+            engineFailureText.visibility = View.VISIBLE
+            homePanel.visibility = View.VISIBLE
+            browserView.visibility = View.INVISIBLE
+            progressBar.visibility = View.GONE
         }
     }
 
