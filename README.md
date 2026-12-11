@@ -21,13 +21,15 @@ The script shallow-clones Mozilla's `release` branch into `upstream/firefox` and
 
 ## Build the upstream Fenix debug APK
 
-After the source checkout, follow Mozilla's documented bootstrap process and build command:
+After the source checkout, configure the frontend-focused Android toolchain using the exact Artifact Mode choice verified in the pinned Mozilla source:
 
 ```bash
 cd upstream/firefox
-./mach bootstrap
+./mach --no-interactive bootstrap --application-choice="GeckoView/Firefox for Android Artifact Mode" --no-agentic-tools
 ./mach gradle fenix:assembleDebug
 ```
+
+This avoids selecting the full native GeckoView build. The generated `mozconfig` must be preserved.
 
 The debug APK is written under:
 
