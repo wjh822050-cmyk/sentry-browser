@@ -2,7 +2,15 @@ const NATIVE_APP = "sentry-browser";
 let nativePort = null;
 let reconnectTimer = null;
 let connecting = false;
-let pendingMessages = [];
+let nativeReady = false;
+const contentPorts = new Set();
+
+function broadcastToContent(payload) {
+  for (const port of [...contentPorts]) {
+    try { port.postMessage({ type: "fromNative", payload }); }
+    catch (_) { contentPorts.delete(port); }
+  }
+}
 
 function scheduleReconnect() {
   if (reconnectTimer !== null) return;
@@ -21,42 +29,40 @@ function connectNative() {
     connecting = false;
 
     port.onMessage.addListener(message => {
-      browser.runtime.sendMessage({ type: "fromNative", payload: message }).catch(() => {});
+      if (message && message.type === "nativeReady") nativeReady = true;
+      broadcastToContent(message);
     });
 
     port.onDisconnect.addListener(() => {
-      const error = browser.runtime.lastError;
       nativePort = null;
       connecting = false;
-      browser.runtime.sendMessage({
-        type: "fromNative",
-        payload: { type: "bridgeDisconnected", error: error ? String(error.message || error) : "unknown" }
-      }).catch(() => {});
+      nativeReady = false;
+      broadcastToContent({ type: "bridgeDisconnected" });
       scheduleReconnect();
     });
 
     port.postMessage({ type: "backgroundReady" });
-    for (const message of pendingMessages.splice(0)) {
-      try { port.postMessage(message); } catch (_) { pendingMessages.unshift(message); break; }
-    }
   } catch (error) {
     connecting = false;
-    browser.runtime.sendMessage({
-      type: "fromNative",
-      payload: { type: "bridgeConnectError", error: String(error) }
-    }).catch(() => {});
+    broadcastToContent({ type: "bridgeConnectError", error: String(error) });
     scheduleReconnect();
   }
 }
 
-browser.runtime.onMessage.addListener(message => {
-  if (!message || message.type !== "toNative" || !message.payload) return;
-  if (nativePort) {
-    try { nativePort.postMessage(message.payload); }
-    catch (_) { pendingMessages.push(message.payload); }
-  } else {
-    pendingMessages.push(message.payload);
-    connectNative();
+browser.runtime.onConnect.addListener(port => {
+  if (port.name !== "sentry-page-translation") return;
+  contentPorts.add(port);
+  port.onMessage.addListener(message => {
+    if (!nativePort || !message) return;
+    try { nativePort.postMessage(message); } catch (_) {
+      nativePort = null;
+      nativeReady = false;
+      scheduleReconnect();
+    }
+  });
+  port.onDisconnect.addListener(() => contentPorts.delete(port));
+  if (nativeReady) {
+    try { port.postMessage({ type: "fromNative", payload: { type: "nativeReady" } }); } catch (_) {}
   }
 });
 
