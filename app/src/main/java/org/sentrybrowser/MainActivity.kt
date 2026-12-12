@@ -54,7 +54,6 @@ class MainActivity : Activity() {
     private lateinit var engineFailureText: TextView
     private lateinit var historyDatabase: BrowserHistoryDatabase
     private val historyExecutor = Executors.newSingleThreadExecutor()
-    private var currentHistoryEntryId = 0L
     private var currentPageTitle = ""
     private var diagnosticReportText: TextView? = null
 
@@ -236,8 +235,8 @@ class MainActivity : Activity() {
                 val safeTitle = title?.trim().orEmpty()
                 if (safeTitle.isNotEmpty()) {
                     currentPageTitle = safeTitle
-                    val entryId = currentHistoryEntryId
-                    historyExecutor.execute { historyDatabase.updateTitle(entryId, safeTitle) }
+                    val pageUrl = currentUrl.orEmpty()
+                    historyExecutor.execute { historyDatabase.updateTitleForUrl(pageUrl, safeTitle) }
                 }
             }
         })
@@ -278,14 +277,8 @@ class MainActivity : Activity() {
                 } else {
                     currentUrl = url
                     currentPageTitle = url
-                    currentHistoryEntryId = 0L
                     if (url.startsWith("https://", true) || url.startsWith("http://", true)) {
-                        historyExecutor.execute {
-                            val newId = historyDatabase.addVisit(url, url)
-                            runOnUiThread {
-                                if (currentUrl == url) currentHistoryEntryId = newId
-                            }
-                        }
+                        historyExecutor.execute { historyDatabase.addVisit(url, url) }
                     }
                     suppressSuggestions = true
                     addressBar.setText(url)
@@ -556,7 +549,7 @@ class MainActivity : Activity() {
                     val formatter = SimpleDateFormat("MM-dd HH:mm", Locale.getDefault())
                     val labels = entries.map { entry ->
                         val title = entry.title.ifBlank { entry.url }
-                        "$title\\n${entry.url}\\n${formatter.format(Date(entry.visitedAt))}"
+                        "$title\n${entry.url}\n${formatter.format(Date(entry.visitedAt))}"
                     }.toTypedArray()
                     builder.setItems(labels) { _, which ->
                         entries.getOrNull(which)?.let { openInCurrentTab(it.url) }
