@@ -84,7 +84,7 @@ class MainActivity : Activity() {
             translationRequestPending = false
             updateTranslationStage("等待网页脚本连接超时")
             val host = runCatching { android.net.Uri.parse(currentUrl).host }.getOrNull() ?: "未知"
-            val report = "哨兵浏览器网页翻译诊断\\n版本：0.4.3\\n当前阶段：$translationStage\\n网页域名：$host\\n\\n请将这份诊断信息发给开发者。"
+            val report = "哨兵浏览器网页翻译诊断\n版本：0.4.3\n当前阶段：$translationStage\n网页域名：$host\n\n请将这份诊断信息发给开发者。"
             AlertDialog.Builder(this).setTitle("网页翻译连接失败").setMessage(report)
                 .setPositiveButton("关闭", null)
                 .setNeutralButton("复制诊断") { _, _ ->
