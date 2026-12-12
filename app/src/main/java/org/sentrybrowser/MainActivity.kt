@@ -73,6 +73,7 @@ class MainActivity : Activity() {
     private var crashDialogShown = false
     private var translationPort: WebExtension.Port? = null
     private var pageTranslationInProgress = false
+    private var translationRequestPending = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
@@ -619,6 +620,11 @@ class MainActivity : Activity() {
                     object : WebExtension.MessageDelegate {
                         override fun onConnect(port: WebExtension.Port) {
                             translationPort = port
+                            if (translationRequestPending) {
+                                translationRequestPending = false
+                                runCatching { port.postMessage(JSONObject().put("type", "translatePage")) }
+                                    .onFailure { translationPort = null }
+                            }
                             port.setDelegate(object : WebExtension.PortDelegate {
                                 override fun onPortMessage(message: Any, port: WebExtension.Port) {
                                     val payload = message as? JSONObject ?: return
@@ -652,7 +658,8 @@ class MainActivity : Activity() {
     private fun requestPageTranslation() {
         val port = translationPort
         if (port == null) {
-            Toast.makeText(this, "网页还在准备中，请稍后或刷新页面再试。", Toast.LENGTH_SHORT).show()
+            translationRequestPending = true
+            Toast.makeText(this, "正在连接网页翻译，请稍候…", Toast.LENGTH_SHORT).show()
             return
         }
         if (pageTranslationInProgress) {
@@ -660,10 +667,13 @@ class MainActivity : Activity() {
             return
         }
         pageTranslationInProgress = true
+        translationRequestPending = false
         runCatching { port.postMessage(JSONObject().put("type", "translatePage")) }
             .onFailure {
                 pageTranslationInProgress = false
-                Toast.makeText(this, "无法读取当前网页，请刷新后重试。", Toast.LENGTH_SHORT).show()
+                translationRequestPending = true
+                translationPort = null
+                Toast.makeText(this, "正在重新连接网页翻译，请再点一次。", Toast.LENGTH_SHORT).show()
             }
     }
 
