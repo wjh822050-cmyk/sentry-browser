@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "Sentry Browser Page Translation",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "browser_specific_settings": {
     "gecko": {
       "id": "page-translation@sentrybrowser.local",
