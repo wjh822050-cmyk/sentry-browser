@@ -20,6 +20,7 @@ import android.widget.ListView
 import android.widget.PopupWindow
 import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
@@ -49,7 +50,11 @@ class MainActivity : Activity() {
     private val suggestionExecutor = Executors.newSingleThreadExecutor()
     private var suggestionRequestId = 0
     private var suppressSuggestions = false
-    private lateinit var session: GeckoSession
+    private data class BrowserTab(val id:Int,val session:GeckoSession,var url:String?=null,var title:String="新标签页",var canGoBack:Boolean=false,var canGoForward:Boolean=false)
+    private val tabs= mutableListOf<BrowserTab>()
+    private var activeTab:BrowserTab?=null
+    private var nextTabId=1
+    private lateinit var tabBar:LinearLayout
     private lateinit var browserView: GeckoView
     private lateinit var homePanel: LinearLayout
     private lateinit var progressBar: ProgressBar
@@ -226,6 +231,9 @@ class MainActivity : Activity() {
             visibility = View.GONE
         }
 
+        val tabScroll=HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled=false; setBackgroundColor(Color.rgb(242,245,250)) }
+        tabBar=LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL; gravity=Gravity.CENTER_VERTICAL; setPadding(dp(10),dp(3),dp(10),dp(7)) }
+        tabScroll.addView(tabBar,HorizontalScrollView.LayoutParams(HorizontalScrollView.LayoutParams.WRAP_CONTENT,HorizontalScrollView.LayoutParams.WRAP_CONTENT))
         val browserContainer = FrameLayout(this)
         browserView = GeckoView(this).apply {
             visibility = View.INVISIBLE
@@ -249,6 +257,7 @@ class MainActivity : Activity() {
 
         root.addView(navigationBar)
         root.addView(addressRow)
+        root.addView(tabScroll)
         root.addView(
             progressBar,
             LinearLayout.LayoutParams(
@@ -270,27 +279,32 @@ class MainActivity : Activity() {
         setContentView(root)
         historyDatabase = BrowserHistoryDatabase(this)
 
-        session = GeckoSession()
+        createTab(true)
+        showHomePanel()
+    }
+
+    private fun configureTabSession(tab: BrowserTab) {
+        val session = tab.session
         // GeckoView requires a content delegate before the session is opened.
         session.setContentDelegate(object : GeckoSession.ContentDelegate {
             override fun onCrash(session: GeckoSession) {
                 (application as SentryApplication).recordDiagnostic(
                     "GeckoView content process crashed while a page was open."
                 )
-                showEngineFailure("浏览引擎内容进程发生崩溃。诊断记录已保存在本机。")
+                if (activeTab?.id == tab.id) showEngineFailure("浏览引擎内容进程发生崩溃。诊断记录已保存在本机。")
             }
 
             override fun onKill(session: GeckoSession) {
                 (application as SentryApplication).recordDiagnostic(
                     "GeckoView content process was killed by the system."
                 )
-                showEngineFailure("浏览引擎内容进程被系统终止。诊断记录已保存在本机。")
+                if (activeTab?.id == tab.id) showEngineFailure("浏览引擎内容进程被系统终止。诊断记录已保存在本机。")
             }
 
             override fun onTitleChange(session: GeckoSession, title: String?) {
                 val safeTitle = title?.trim().orEmpty()
                 if (safeTitle.isNotEmpty()) {
-                    val pageUrl = currentUrl.orEmpty()
+                    val pageUrl = tab.url.orEmpty()
                     historyExecutor.execute { historyDatabase.updateTitleForUrl(pageUrl, safeTitle) }
                 }
             }
@@ -432,30 +446,19 @@ class MainActivity : Activity() {
 
         session.setNavigationDelegate(object : GeckoSession.NavigationDelegate {
             override fun onCanGoBack(session: GeckoSession, canGoBack: Boolean) {
-                this@MainActivity.canGoBack = canGoBack
-                backButton.isEnabled = canGoBack
+                tab.canGoBack = canGoBack
+                if (activeTab?.id == tab.id) { this@MainActivity.canGoBack = canGoBack; backButton.isEnabled = canGoBack }
             }
 
             override fun onCanGoForward(session: GeckoSession, canGoForward: Boolean) {
-                this@MainActivity.canGoForward = canGoForward
-                forwardButton.isEnabled = canGoForward
+                tab.canGoForward = canGoForward
+                if (activeTab?.id == tab.id) { this@MainActivity.canGoForward = canGoForward; forwardButton.isEnabled = canGoForward }
             }
 
-            override fun onLoadRequest(
-                session: GeckoSession,
-                request: GeckoSession.NavigationDelegate.LoadRequest
-            ): GeckoResult<AllowOrDeny>? {
-                // This first version has one tab, so open target=_blank links in the current tab.
-                if (request.target == GeckoSession.NavigationDelegate.TARGET_WINDOW_NEW) {
-                    val uri = request.uri
-                    if (uri.startsWith("https://", ignoreCase = true) ||
-                        uri.startsWith("http://", ignoreCase = true)
-                    ) {
-                        openInCurrentTab(uri)
-                    }
-                    return GeckoResult.deny()
-                }
-                return null
+            override fun onNewSession(session: GeckoSession, uri: String): GeckoResult<GeckoSession>? {
+                if (!uri.startsWith("https://", true) && !uri.startsWith("http://", true)) return null
+                val created = createTab(switchTo = true)
+                return GeckoResult<GeckoSession>().also { it.complete(created.session) }
             }
         })
 
@@ -464,33 +467,83 @@ class MainActivity : Activity() {
                 if (url == "about:blank") {
                     showHomePanel()
                 } else {
-                    currentUrl = url
+                    tab.url = url
                     if (url.startsWith("https://", true) || url.startsWith("http://", true)) {
                         historyExecutor.execute { historyDatabase.addVisit(url, url) }
                     }
-                    suppressSuggestions = true
-                    addressBar.setText(url)
-                    addressBar.setSelection(addressBar.text.length)
-                    suppressSuggestions = false
-                    homePanel.visibility = View.GONE
-                    browserView.visibility = View.VISIBLE
+                    if (activeTab?.id == tab.id) {
+                        currentUrl = url
+                        suppressSuggestions = true
+                        addressBar.setText(url)
+                        addressBar.setSelection(addressBar.text.length)
+                        suppressSuggestions = false
+                        homePanel.visibility = View.GONE
+                        browserView.visibility = View.VISIBLE
+                    }
                 }
-                progressBar.visibility = View.VISIBLE
+                if (activeTab?.id == tab.id) progressBar.visibility = View.VISIBLE
             }
 
             override fun onPageStop(session: GeckoSession, success: Boolean) {
-                progressBar.visibility = View.GONE
-                progressBar.progress = 0
+                if (activeTab?.id == tab.id) { progressBar.visibility = View.GONE; progressBar.progress = 0 }
             }
 
             override fun onProgressChange(session: GeckoSession, progress: Int) {
-                progressBar.progress = progress
+                if (activeTab?.id == tab.id) progressBar.progress = progress
             }
         })
 
-        browserView.setSession(session)
         session.open((application as SentryApplication).geckoRuntime)
-        showHomePanel()
+    }
+
+    private fun createTab(switchTo:Boolean):BrowserTab {
+        val tab=BrowserTab(nextTabId++,GeckoSession())
+        tabs.add(tab)
+        configureTabSession(tab)
+        if(switchTo) switchToTab(tab)
+        return tab
+    }
+
+    private fun switchToTab(tab:BrowserTab) {
+        if(activeTab?.id==tab.id) return
+        if(activeTab!=null) browserView.releaseSession()
+        activeTab=tab
+        browserView.setSession(tab.session)
+        canGoBack=tab.canGoBack; canGoForward=tab.canGoForward
+        backButton.isEnabled=canGoBack; forwardButton.isEnabled=canGoForward
+        currentUrl=tab.url
+        if(tab.url.isNullOrBlank()) showHomePanel() else {
+            suppressSuggestions=true; addressBar.setText(tab.url); addressBar.setSelection(addressBar.text.length); suppressSuggestions=false
+            homePanel.visibility=View.GONE; browserView.visibility=View.VISIBLE
+        }
+        refreshTabBar()
+    }
+
+    private fun closeTab(tab:BrowserTab) {
+        if(tabs.size==1) {
+            tab.session.loadUri("about:blank"); tab.url=null; tab.title="新标签页"; showHomePanel(); refreshTabBar(); return
+        }
+        val index=tabs.indexOf(tab); val wasActive=activeTab?.id==tab.id
+        if(wasActive) browserView.releaseSession()
+        tabs.remove(tab); tab.session.close()
+        if(wasActive) { val next=tabs.getOrNull(index.coerceAtMost(tabs.lastIndex)) ?: tabs.last(); activeTab=null; switchToTab(next) }
+        else refreshTabBar()
+    }
+
+    private fun refreshTabBar() {
+        if(!::tabBar.isInitialized) return
+        tabBar.removeAllViews()
+        tabs.forEach { tab ->
+            val chip=LinearLayout(this).apply {
+                orientation=LinearLayout.HORIZONTAL; gravity=Gravity.CENTER_VERTICAL
+                background=GradientDrawable().apply { setColor(if(activeTab?.id==tab.id) Color.rgb(220,232,247) else Color.WHITE); cornerRadius=dp(10).toFloat(); setStroke(dp(1),Color.rgb(220,227,237)) }
+            }
+            val label=Button(this).apply { text=tab.title.take(14); isAllCaps=false; minWidth=0; minHeight=0; textSize=12f; setTextColor(Color.rgb(49,65,87)); setBackgroundColor(Color.TRANSPARENT); setPadding(dp(10),0,dp(4),0); setOnClickListener { switchToTab(tab) } }
+            val close=Button(this).apply { text="×"; isAllCaps=false; minWidth=dp(32); minHeight=dp(36); textSize=18f; setTextColor(Color.rgb(100,116,139)); setBackgroundColor(Color.TRANSPARENT); setOnClickListener { closeTab(tab) } }
+            chip.addView(label); chip.addView(close)
+            tabBar.addView(chip,LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT,dp(38)).apply { marginEnd=dp(6) })
+        }
+        tabBar.addView(createToolbarButton("+","新建标签页").apply { setOnClickListener { createTab(true) } },LinearLayout.LayoutParams(dp(42),dp(38)))
     }
 
     private fun createHomePanel(): LinearLayout {
@@ -758,12 +811,14 @@ class MainActivity : Activity() {
         homePanel.visibility = View.GONE
         browserView.visibility = View.VISIBLE
         currentUrl = uri
-        session.loadUri(uri)
+        val tab=activeTab ?: createTab(true)
+        tab.url=uri
+        tab.session.loadUri(uri)
     }
 
     private fun goHome() {
         showHomePanel()
-        session.loadUri("about:blank")
+        activeTab?.session?.loadUri("about:blank")
     }
 
     private fun showHomePanel() {
@@ -786,7 +841,7 @@ class MainActivity : Activity() {
     @Suppress("DEPRECATION")
     override fun onBackPressed() {
         if (canGoBack) {
-            session.goBack()
+            activeTab?.session?.goBack()
         } else {
             super.onBackPressed()
         }
@@ -800,10 +855,9 @@ class MainActivity : Activity() {
             historyExecutor.execute { historyDatabase.close() }
             historyExecutor.shutdown()
         }
-        if (::session.isInitialized) {
-            browserView.releaseSession()
-            session.close()
-        }
+        if (activeTab != null) browserView.releaseSession()
+        tabs.forEach { it.session.close() }
+        tabs.clear()
         super.onDestroy()
     }
 }
