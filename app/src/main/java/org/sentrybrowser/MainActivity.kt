@@ -705,6 +705,11 @@ class MainActivity : Activity() {
                                                 }
                                             }
                                         }
+                                        "bridgeDiagnostic" -> {
+                                            val reason = payload.optString("reason", "网页翻译通信失败")
+                                            val detail = payload.optString("detail", "")
+                                            runOnUiThread { showTranslationDiagnostic("$reason；阶段：${payload.optString("stage", "未知")}；详情：$detail") }
+                                        }
                                         "pageText" -> {
                                             runOnUiThread { updateTranslationStage("网页正文已传到 Android 原生端") }
                                             val array = payload.optJSONArray("texts") ?: return
@@ -713,6 +718,12 @@ class MainActivity : Activity() {
                                                 val value = array.optString(index).trim()
                                                 if (value.isNotEmpty()) texts.add(value)
                                             }
+                                            val locations = payload.optJSONArray("locations")
+                                            val locationList = ArrayList<String>()
+                                            if (locations != null) {
+                                                for (index in 0 until locations.length()) locationList.add(locations.optString(index))
+                                            }
+                                            lastTranslationLocations = locationList
                                             runOnUiThread { translatePageTextNodes(port, texts) }
                                         }
                                     }
