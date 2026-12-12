@@ -618,7 +618,7 @@ class MainActivity : Activity() {
 
     private fun installPageTranslationExtension() {
         val controller = (application as SentryApplication).geckoRuntime.webExtensionController
-        controller.installBuiltIn("resource://android/assets/sentry_translate/").accept(
+        controller.ensureBuiltIn("resource://android/assets/sentry_translate_v2/", "page-translation@sentrybrowser.local").accept(
             { extension ->
                 if (extension == null) {
                     runOnUiThread {
