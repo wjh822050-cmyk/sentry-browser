@@ -326,14 +326,6 @@ class MainActivity : Activity() {
                 setPadding(0, dp(12), 0, 0)
             })
 
-            addView(TextView(this@MainActivity).apply {
-                text = "基于 Mozilla Gecko 浏览引擎"
-                textSize = 13f
-                setTextColor(Color.rgb(148, 163, 184))
-                gravity = Gravity.CENTER
-                setPadding(0, dp(8), 0, 0)
-            })
-
             engineFailureText = TextView(this@MainActivity).apply {
                 textSize = 14f
                 setTextColor(Color.rgb(185, 28, 28))
