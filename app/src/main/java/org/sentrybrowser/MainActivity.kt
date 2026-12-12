@@ -304,6 +304,8 @@ class MainActivity : Activity() {
             override fun onTitleChange(session: GeckoSession, title: String?) {
                 val safeTitle = title?.trim().orEmpty()
                 if (safeTitle.isNotEmpty()) {
+                    tab.title = safeTitle
+                    if (activeTab?.id == tab.id) refreshTabBar()
                     val pageUrl = tab.url.orEmpty()
                     historyExecutor.execute { historyDatabase.updateTitleForUrl(pageUrl, safeTitle) }
                 }
@@ -465,7 +467,12 @@ class MainActivity : Activity() {
         session.setProgressDelegate(object : GeckoSession.ProgressDelegate {
             override fun onPageStart(session: GeckoSession, url: String) {
                 if (url == "about:blank") {
-                    showHomePanel()
+                    tab.url = null
+                    tab.title = "新标签页"
+                    if (activeTab?.id == tab.id) {
+                        showHomePanel()
+                        refreshTabBar()
+                    }
                 } else {
                     tab.url = url
                     if (url.startsWith("https://", true) || url.startsWith("http://", true)) {
