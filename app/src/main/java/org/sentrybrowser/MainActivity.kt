@@ -463,26 +463,49 @@ class MainActivity : Activity() {
     }
 
     private fun fetchSearchSuggestions(query: String): List<String> {
-        var connection: HttpURLConnection? = null
-        return try {
-            val encoded = URLEncoder.encode(query, StandardCharsets.UTF_8.name())
-            connection = (URL("https://duckduckgo.com/ac/?q=$encoded&type=list").openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = 2500
-                readTimeout = 2500
-                setRequestProperty("Accept", "application/json")
-                setRequestProperty("User-Agent", "SentryBrowser/1.0")
-            }
-            if (connection.responseCode != HttpURLConnection.HTTP_OK) return emptyList()
-            val body = connection.inputStream.bufferedReader(StandardCharsets.UTF_8).use { it.readText() }
-            val json = JSONArray(body)
+        val encoded = URLEncoder.encode(query, StandardCharsets.UTF_8.name())
+
+        // Google returns a simple [query, [suggestions]] response. Use it first,
+        // then fall back to DuckDuckGo if the first provider is unavailable.
+        val googleSuggestions = readSuggestionResponse(
+            URL("https://suggestqueries.google.com/complete/search?client=firefox&q=$encoded")
+        ) { body ->
+            val values = JSONArray(body).optJSONArray(1) ?: JSONArray()
             buildList {
-                for (index in 0 until json.length()) {
-                    val phrase = json.optJSONObject(index)?.optString("phrase").orEmpty().trim()
+                for (index in 0 until values.length()) {
+                    val phrase = values.optString(index).trim()
                     if (phrase.isNotEmpty() && !contains(phrase)) add(phrase)
                     if (size >= 8) break
                 }
             }
+        }
+        if (googleSuggestions.isNotEmpty()) return googleSuggestions
+
+        return readSuggestionResponse(URL("https://duckduckgo.com/ac/?q=$encoded&type=list")) { body ->
+            val values = JSONArray(body)
+            buildList {
+                for (index in 0 until values.length()) {
+                    val phrase = values.optJSONObject(index)?.optString("phrase").orEmpty().trim()
+                    if (phrase.isNotEmpty() && !contains(phrase)) add(phrase)
+                    if (size >= 8) break
+                }
+            }
+        }
+    }
+
+    private fun readSuggestionResponse(url: URL, parser: (String) -> List<String>): List<String> {
+        var connection: HttpURLConnection? = null
+        return try {
+            connection = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 4000
+                readTimeout = 4000
+                setRequestProperty("Accept", "application/json")
+                setRequestProperty("User-Agent", "Mozilla/5.0 (Android 8.1; SentryBrowser) AppleWebKit/537.36")
+            }
+            if (connection.responseCode != HttpURLConnection.HTTP_OK) return emptyList()
+            val body = connection.inputStream.bufferedReader(StandardCharsets.UTF_8).use { it.readText() }
+            parser(body)
         } catch (_: Exception) {
             emptyList()
         } finally {
