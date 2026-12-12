@@ -20,6 +20,7 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
+import android.widget.Toast
 import org.mozilla.geckoview.AllowOrDeny
 import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoSession
@@ -31,6 +32,9 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.concurrent.Executors
 
 class MainActivity : Activity() {
@@ -48,6 +52,10 @@ class MainActivity : Activity() {
     private lateinit var backButton: Button
     private lateinit var forwardButton: Button
     private lateinit var engineFailureText: TextView
+    private lateinit var historyDatabase: BrowserHistoryDatabase
+    private val historyExecutor = Executors.newSingleThreadExecutor()
+    private var currentHistoryEntryId = 0L
+    private var currentPageTitle = ""
     private var diagnosticReportText: TextView? = null
 
     private var canGoBack = false
@@ -74,6 +82,7 @@ class MainActivity : Activity() {
         forwardButton = createToolbarButton("前进", "前进")
         val homeButton = createToolbarButton("主页", "主页")
         val reloadButton = createToolbarButton("刷新", "刷新")
+        val historyButton = createToolbarButton("历史", "浏览历史记录")
 
         backButton.isEnabled = false
         forwardButton.isEnabled = false
@@ -87,8 +96,9 @@ class MainActivity : Activity() {
         reloadButton.setOnClickListener {
             if (currentUrl != null) session.reload(GeckoSession.LOAD_FLAGS_NONE)
         }
+        historyButton.setOnClickListener { showHistory() }
 
-        listOf(backButton, forwardButton, homeButton, reloadButton).forEach { button ->
+        listOf(backButton, forwardButton, homeButton, reloadButton, historyButton).forEach { button ->
             navigationBar.addView(
                 button,
                 LinearLayout.LayoutParams(0, dp(42), 1f).apply {
@@ -203,6 +213,7 @@ class MainActivity : Activity() {
             )
         )
         setContentView(root)
+        historyDatabase = BrowserHistoryDatabase(this)
 
         session = GeckoSession()
         // GeckoView requires a content delegate before the session is opened.
@@ -219,6 +230,15 @@ class MainActivity : Activity() {
                     "GeckoView content process was killed by the system."
                 )
                 showEngineFailure("浏览引擎内容进程被系统终止。诊断记录已保存在本机。")
+            }
+
+            override fun onTitleChange(session: GeckoSession, title: String?) {
+                val safeTitle = title?.trim().orEmpty()
+                if (safeTitle.isNotEmpty()) {
+                    currentPageTitle = safeTitle
+                    val entryId = currentHistoryEntryId
+                    historyExecutor.execute { historyDatabase.updateTitle(entryId, safeTitle) }
+                }
             }
         })
 
@@ -257,6 +277,16 @@ class MainActivity : Activity() {
                     showHomePanel()
                 } else {
                     currentUrl = url
+                    currentPageTitle = url
+                    currentHistoryEntryId = 0L
+                    if (url.startsWith("https://", true) || url.startsWith("http://", true)) {
+                        historyExecutor.execute {
+                            val newId = historyDatabase.addVisit(url, url)
+                            runOnUiThread {
+                                if (currentUrl == url) currentHistoryEntryId = newId
+                            }
+                        }
+                    }
                     suppressSuggestions = true
                     addressBar.setText(url)
                     addressBar.setSelection(addressBar.text.length)
@@ -514,6 +544,38 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun showHistory() {
+        historyExecutor.execute {
+            val entries = runCatching { historyDatabase.getRecentHistory(100) }.getOrDefault(emptyList())
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                val builder = AlertDialog.Builder(this).setTitle("浏览历史")
+                if (entries.isEmpty()) {
+                    builder.setMessage("还没有浏览记录。访问网页后，记录会自动保存在本机。")
+                } else {
+                    val formatter = SimpleDateFormat("MM-dd HH:mm", Locale.getDefault())
+                    val labels = entries.map { entry ->
+                        val title = entry.title.ifBlank { entry.url }
+                        "$title\\n${entry.url}\\n${formatter.format(Date(entry.visitedAt))}"
+                    }.toTypedArray()
+                    builder.setItems(labels) { _, which ->
+                        entries.getOrNull(which)?.let { openInCurrentTab(it.url) }
+                    }
+                }
+                builder.setNegativeButton("关闭", null)
+                builder.setNeutralButton("清空记录") { _, _ ->
+                    historyExecutor.execute {
+                        runCatching { historyDatabase.clearHistory() }
+                        runOnUiThread {
+                            Toast.makeText(this, "浏览历史已清空", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+                builder.show()
+            }
+        }
+    }
+
     private fun openInCurrentTab(uri: String) {
         homePanel.visibility = View.GONE
         browserView.visibility = View.VISIBLE
@@ -556,6 +618,10 @@ class MainActivity : Activity() {
         suggestionHandler.removeCallbacksAndMessages(null)
         suggestionRequestId += 1
         suggestionExecutor.shutdownNow()
+        if (::historyDatabase.isInitialized) {
+            historyExecutor.execute { historyDatabase.close() }
+            historyExecutor.shutdown()
+        }
         if (::session.isInitialized) {
             browserView.releaseSession()
             session.close()
