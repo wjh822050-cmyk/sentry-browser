@@ -25,6 +25,11 @@ import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import com.google.mlkit.nl.languageid.LanguageIdentification
+import com.google.mlkit.nl.translate.DownloadConditions
+import com.google.mlkit.nl.translate.TranslateLanguage
+import com.google.mlkit.nl.translate.Translation
+import com.google.mlkit.nl.translate.TranslatorOptions
 import org.mozilla.geckoview.AllowOrDeny
 import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoSession
@@ -88,6 +93,8 @@ class MainActivity : Activity() {
         val homeButton = createToolbarButton("主页", "主页")
         val reloadButton = createToolbarButton("刷新", "刷新")
         val historyButton = createToolbarButton("历史", "浏览历史记录")
+        val translateButton = createToolbarButton("翻译", "本地离线文本翻译")
+        translateButton.setOnClickListener { showLocalTranslation() }
 
         backButton.isEnabled = false
         forwardButton.isEnabled = false
@@ -103,7 +110,7 @@ class MainActivity : Activity() {
         }
         historyButton.setOnClickListener { showHistory() }
 
-        listOf(backButton, forwardButton, homeButton, reloadButton, historyButton).forEach { button ->
+        listOf(backButton, forwardButton, homeButton, reloadButton, historyButton, translateButton).forEach { button ->
             navigationBar.addView(
                 button,
                 LinearLayout.LayoutParams(0, dp(44), 1f).apply {
@@ -590,6 +597,122 @@ class MainActivity : Activity() {
         } finally {
             connection?.disconnect()
         }
+    }
+
+    private fun showLocalTranslation() {
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(12), dp(20), dp(4))
+        }
+        val sourceInput = EditText(this).apply {
+            hint = "粘贴或输入需要翻译的文字"
+            minLines = 4
+            maxLines = 7
+            gravity = Gravity.TOP or Gravity.START
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            textSize = 15f
+        }
+        val output = TextView(this).apply {
+            text = "翻译结果将显示在这里"
+            textSize = 15f
+            setTextColor(Color.rgb(35, 49, 68))
+            setPadding(0, dp(14), 0, dp(8))
+            textIsSelectable = true
+        }
+        val status = TextView(this).apply {
+            text = "自动识别原文语言，翻译为简体中文。首次使用某种语言需要下载约 30 MB 的本地模型。"
+            textSize = 12f
+            setTextColor(Color.rgb(105, 124, 148))
+            setPadding(0, dp(8), 0, dp(8))
+        }
+        val translateAction = Button(this).apply {
+            text = "开始本地翻译"
+            isAllCaps = false
+        }
+        content.addView(sourceInput, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ))
+        content.addView(status)
+        content.addView(translateAction)
+        content.addView(output)
+        val clipboard = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+        if (clipboard.hasPrimaryClip()) {
+            val copied = clipboard.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString().orEmpty()
+            if (copied.isNotBlank()) sourceInput.setText(copied)
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("本地翻译")
+            .setView(content)
+            .setNegativeButton("关闭", null)
+            .create()
+        translateAction.setOnClickListener {
+            val textToTranslate = sourceInput.text.toString().trim()
+            if (textToTranslate.isBlank()) {
+                sourceInput.error = "请先输入或粘贴文字"
+                return@setOnClickListener
+            }
+            if (textToTranslate.length > 5000) {
+                sourceInput.error = "单次最多翻译 5000 个字符"
+                return@setOnClickListener
+            }
+            translateAction.isEnabled = false
+            status.text = "正在识别原文语言…"
+            output.text = ""
+            val identifier = LanguageIdentification.getClient()
+            identifier.identifyLanguage(textToTranslate)
+                .addOnSuccessListener { sourceLanguage ->
+                    if (sourceLanguage == "und" || !TranslateLanguage.getAllLanguages().contains(sourceLanguage)) {
+                        status.text = "暂不支持识别出的语言，请检查文字内容。"
+                        translateAction.isEnabled = true
+                        identifier.close()
+                        return@addOnSuccessListener
+                    }
+                    if (sourceLanguage == TranslateLanguage.CHINESE) {
+                        output.text = "原文已经是中文，无需翻译。"
+                        status.text = "语言识别完成"
+                        translateAction.isEnabled = true
+                        identifier.close()
+                        return@addOnSuccessListener
+                    }
+                    status.text = "正在检查本地语言模型…"
+                    val options = TranslatorOptions.Builder()
+                        .setSourceLanguage(sourceLanguage)
+                        .setTargetLanguage(TranslateLanguage.CHINESE)
+                        .build()
+                    val translator = Translation.getClient(options)
+                    val conditions = DownloadConditions.Builder().requireWifi().build()
+                    translator.downloadModelIfNeeded(conditions)
+                        .addOnSuccessListener {
+                            status.text = "正在本机翻译…"
+                            translator.translate(textToTranslate)
+                                .addOnSuccessListener { translated ->
+                                    output.text = translated
+                                    status.text = "翻译完成 · 本地处理"
+                                    translateAction.isEnabled = true
+                                    translator.close()
+                                    identifier.close()
+                                }
+                                .addOnFailureListener { error ->
+                                    status.text = "翻译失败：${error.localizedMessage ?: "未知错误"}"
+                                    translateAction.isEnabled = true
+                                    translator.close()
+                                    identifier.close()
+                                }
+                        }
+                        .addOnFailureListener { error ->
+                            status.text = "语言模型下载失败。请连接 Wi-Fi 后重试。"
+                            translateAction.isEnabled = true
+                            translator.close()
+                            identifier.close()
+                        }
+                }
+                .addOnFailureListener { error ->
+                    status.text = "语言识别失败：${error.localizedMessage ?: "未知错误"}"
+                    translateAction.isEnabled = true
+                    identifier.close()
+                }
+        }
+        dialog.show()
     }
 
     private fun showHistory() {
