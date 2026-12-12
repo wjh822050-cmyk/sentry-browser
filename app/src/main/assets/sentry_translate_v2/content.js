@@ -1,5 +1,6 @@
 let pageNodes = [];
 let backgroundReady = false;
+let backgroundPort = null;
 
 function showNotice(message) {
   let notice = document.getElementById("__sentry_translation_notice");
@@ -15,9 +16,12 @@ function showNotice(message) {
 }
 
 function sendToNative(payload) {
-  browser.runtime.sendMessage({ type: "toNative", payload }).catch(error => {
-    showNotice("翻译后台通信失败：" + String(error));
-  });
+  if (!backgroundPort) {
+    showNotice("翻译后台尚未建立连接，请稍后重试。");
+    return;
+  }
+  try { backgroundPort.postMessage(payload); }
+  catch (error) { showNotice("翻译后台通信失败：" + String(error)); }
 }
 
 function collectPageText() {
@@ -43,11 +47,8 @@ function collectPageText() {
   return texts;
 }
 
-browser.runtime.onMessage.addListener(message => {
-  if (!message || message.type !== "fromNative") return;
-  const payload = message.payload;
+function handleNativeMessage(payload) {
   if (!payload || typeof payload !== "object") return;
-
   if (payload.type === "nativeReady") {
     backgroundReady = true;
     sendToNative({ type: "bridgeReady" });
@@ -77,6 +78,16 @@ browser.runtime.onMessage.addListener(message => {
   } else if (payload.type === "translationError") {
     showNotice("网页翻译中断，请重试。");
   }
+}
+
+backgroundPort = browser.runtime.connect({ name: "sentry-page-translation" });
+backgroundPort.onMessage.addListener(message => {
+  if (message && message.type === "fromNative") handleNativeMessage(message.payload);
+});
+backgroundPort.onDisconnect.addListener(() => {
+  backgroundReady = false;
+  backgroundPort = null;
+  showNotice("翻译后台连接已断开，请刷新网页重试。");
 });
 
 showNotice("翻译脚本已启动，正在等待后台通信…");
