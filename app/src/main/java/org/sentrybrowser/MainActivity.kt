@@ -296,6 +296,137 @@ class MainActivity : Activity() {
             }
         })
 
+        // Handle HTML <select> controls through GeckoView's prompt delegate.
+        // This is required for country/region selectors and other site dropdowns.
+        session.setPromptDelegate(object : GeckoSession.PromptDelegate {
+            override fun onChoicePrompt(
+                session: GeckoSession,
+                prompt: GeckoSession.PromptDelegate.ChoicePrompt
+            ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> {
+                val result = GeckoResult<GeckoSession.PromptDelegate.PromptResponse>()
+                val choices = mutableListOf<GeckoSession.PromptDelegate.ChoicePrompt.Choice>()
+                val labels = mutableListOf<String>()
+                val enabled = mutableListOf<Boolean>()
+
+                fun appendChoices(
+                    entries: Array<GeckoSession.PromptDelegate.ChoicePrompt.Choice>,
+                    depth: Int
+                ) {
+                    entries.forEach { choice ->
+                        when {
+                            choice.separator -> {
+                                choices.add(choice)
+                                labels.add("────────")
+                                enabled.add(false)
+                            }
+                            choice.items != null -> {
+                                choices.add(choice)
+                                labels.add("  ".repeat(depth) + choice.label)
+                                enabled.add(false)
+                                appendChoices(choice.items, depth + 1)
+                            }
+                            else -> {
+                                choices.add(choice)
+                                labels.add("  ".repeat(depth) + choice.label)
+                                enabled.add(!choice.disabled)
+                            }
+                        }
+                    }
+                }
+
+                appendChoices(prompt.choices, 0)
+                if (choices.isEmpty()) {
+                    result.complete(prompt.dismiss())
+                    return result
+                }
+
+                val adapter = object : ArrayAdapter<String>(
+                    this@MainActivity,
+                    android.R.layout.simple_list_item_single_choice,
+                    labels
+                ) {
+                    override fun areAllItemsEnabled(): Boolean = false
+                    override fun isEnabled(position: Int): Boolean =
+                        enabled.getOrNull(position) == true
+                }
+
+                val initialSelected = choices.indexOfFirst {
+                    it.selected && it.items == null && !it.separator
+                }
+                var selectedIndex = initialSelected
+                val title = prompt.title?.takeIf { it.isNotBlank() }
+                    ?: prompt.message?.takeIf { it.isNotBlank() }
+                    ?: "请选择"
+
+                val builder = AlertDialog.Builder(this@MainActivity)
+                    .setTitle(title)
+
+                when (prompt.type) {
+                    GeckoSession.PromptDelegate.ChoicePrompt.Type.MENU -> {
+                        builder.setAdapter(adapter) { dialog, which ->
+                            if (enabled.getOrNull(which) == true) {
+                                result.complete(prompt.confirm(choices[which]))
+                                dialog.dismiss()
+                            }
+                        }
+                        builder.setNegativeButton("取消") { _, _ ->
+                            if (!result.isComplete) result.complete(prompt.dismiss())
+                        }
+                    }
+                    GeckoSession.PromptDelegate.ChoicePrompt.Type.SINGLE -> {
+                        builder.setSingleChoiceItems(adapter, initialSelected) { _, which ->
+                            if (enabled.getOrNull(which) == true) selectedIndex = which
+                        }
+                        builder.setPositiveButton("确定") { _, _ ->
+                            if (selectedIndex in choices.indices &&
+                                enabled.getOrNull(selectedIndex) == true
+                            ) {
+                                result.complete(prompt.confirm(choices[selectedIndex]))
+                            } else {
+                                result.complete(prompt.dismiss())
+                            }
+                        }
+                        builder.setNegativeButton("取消") { _, _ ->
+                            if (!result.isComplete) result.complete(prompt.dismiss())
+                        }
+                    }
+                    GeckoSession.PromptDelegate.ChoicePrompt.Type.MULTIPLE -> {
+                        val checked = BooleanArray(choices.size) { index ->
+                            choices[index].selected && enabled[index]
+                        }
+                        builder.setMultiChoiceItems(labels.toTypedArray(), checked) { dialog, which, isChecked ->
+                            if (enabled.getOrNull(which) == true) {
+                                checked[which] = isChecked
+                            } else {
+                                (dialog as AlertDialog).listView.setItemChecked(which, checked[which])
+                            }
+                        }
+                        builder.setPositiveButton("确定") { _, _ ->
+                            val selected = choices.indices
+                                .filter { enabled[it] && checked[it] }
+                                .map { choices[it] }
+                                .toTypedArray()
+                            result.complete(prompt.confirm(selected))
+                        }
+                        builder.setNegativeButton("取消") { _, _ ->
+                            if (!result.isComplete) result.complete(prompt.dismiss())
+                        }
+                    }
+                    else -> {
+                        result.complete(prompt.dismiss())
+                        return result
+                    }
+                }
+
+                val dialog = builder.create()
+                dialog.setOnCancelListener {
+                    if (!result.isComplete) result.complete(prompt.dismiss())
+                }
+                dialog.show()
+                return result
+            }
+        })
+
         session.setNavigationDelegate(object : GeckoSession.NavigationDelegate {
             override fun onCanGoBack(session: GeckoSession, canGoBack: Boolean) {
                 this@MainActivity.canGoBack = canGoBack
