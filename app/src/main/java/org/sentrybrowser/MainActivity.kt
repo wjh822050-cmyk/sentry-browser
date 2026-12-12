@@ -4,12 +4,15 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.graphics.Color
 import android.os.Bundle
+import android.text.Editable
+import android.text.TextWatcher
 import android.text.InputType
 import android.view.Gravity
 import android.view.View
 import android.view.inputmethod.EditorInfo
+import android.widget.ArrayAdapter
+import android.widget.AutoCompleteTextView
 import android.widget.Button
-import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ProgressBar
@@ -18,11 +21,22 @@ import org.mozilla.geckoview.AllowOrDeny
 import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.GeckoView
+import android.os.Handler
+import android.os.Looper
+import org.json.JSONArray
+import java.net.HttpURLConnection
+import java.net.URL
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
+import java.util.concurrent.Executors
 
 class MainActivity : Activity() {
-    private lateinit var addressBar: EditText
+    private lateinit var addressBar: AutoCompleteTextView
+    private lateinit var suggestionAdapter: ArrayAdapter<String>
+    private val suggestionHandler = Handler(Looper.getMainLooper())
+    private val suggestionExecutor = Executors.newSingleThreadExecutor()
+    private var suggestionRequestId = 0
+    private var suppressSuggestions = false
     private lateinit var session: GeckoSession
     private lateinit var browserView: GeckoView
     private lateinit var homePanel: LinearLayout
@@ -87,7 +101,7 @@ class MainActivity : Activity() {
             setBackgroundColor(Color.rgb(245, 247, 250))
         }
 
-        addressBar = EditText(this).apply {
+        addressBar = AutoCompleteTextView(this).apply {
             hint = "输入网址或搜索内容"
             setSingleLine(true)
             inputType = InputType.TYPE_CLASS_TEXT
@@ -95,6 +109,27 @@ class MainActivity : Activity() {
             textSize = 16f
             setPadding(dp(12), 0, dp(12), 0)
         }
+
+        suggestionAdapter = ArrayAdapter(this, android.R.layout.simple_dropdown_item_1line, mutableListOf<String>())
+        addressBar.setAdapter(suggestionAdapter)
+        addressBar.threshold = 1
+        addressBar.setOnItemClickListener { _, _, position, _ ->
+            val selected = suggestionAdapter.getItem(position)?.toString().orEmpty()
+            if (selected.isNotBlank()) {
+                suppressSuggestions = true
+                addressBar.setText(selected)
+                addressBar.setSelection(selected.length)
+                suppressSuggestions = false
+                loadAddress()
+            }
+        }
+        addressBar.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                if (!suppressSuggestions) requestSearchSuggestions(s?.toString().orEmpty())
+            }
+            override fun afterTextChanged(s: Editable?) = Unit
+        })
 
         val goButton = createToolbarButton("打开", "打开网址或搜索")
         goButton.setOnClickListener { loadAddress() }
@@ -209,8 +244,10 @@ class MainActivity : Activity() {
                     showHomePanel()
                 } else {
                     currentUrl = url
+                    suppressSuggestions = true
                     addressBar.setText(url)
                     addressBar.setSelection(addressBar.text.length)
+                    suppressSuggestions = false
                     homePanel.visibility = View.GONE
                     browserView.visibility = View.VISIBLE
                 }
@@ -357,6 +394,67 @@ class MainActivity : Activity() {
         openInCurrentTab(target)
     }
 
+    private fun requestSearchSuggestions(query: String) {
+        suggestionHandler.removeCallbacksAndMessages(null)
+        val trimmed = query.trim()
+        suggestionRequestId += 1
+        val requestId = suggestionRequestId
+
+        if (trimmed.length < 2 || trimmed.contains("://") ||
+            (trimmed.contains('.') && !trimmed.contains(' '))) {
+            suggestionAdapter.clear()
+            addressBar.dismissDropDown()
+            return
+        }
+
+        suggestionHandler.postDelayed({
+            suggestionExecutor.execute {
+                val suggestions = fetchSearchSuggestions(trimmed)
+                runOnUiThread {
+                    if (isFinishing || isDestroyed || requestId != suggestionRequestId ||
+                        addressBar.text.toString().trim() != trimmed) return@runOnUiThread
+
+                    suggestionAdapter.clear()
+                    suggestionAdapter.addAll(suggestions)
+                    suggestionAdapter.notifyDataSetChanged()
+                    if (suggestions.isNotEmpty() && addressBar.hasFocus()) {
+                        addressBar.showDropDown()
+                    } else {
+                        addressBar.dismissDropDown()
+                    }
+                }
+            }
+        }, 300L)
+    }
+
+    private fun fetchSearchSuggestions(query: String): List<String> {
+        var connection: HttpURLConnection? = null
+        return try {
+            val encoded = URLEncoder.encode(query, StandardCharsets.UTF_8.name())
+            connection = (URL("https://duckduckgo.com/ac/?q=$encoded&type=list").openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 2500
+                readTimeout = 2500
+                setRequestProperty("Accept", "application/json")
+                setRequestProperty("User-Agent", "SentryBrowser/1.0")
+            }
+            if (connection.responseCode != HttpURLConnection.HTTP_OK) return emptyList()
+            val body = connection.inputStream.bufferedReader(StandardCharsets.UTF_8).use { it.readText() }
+            val json = JSONArray(body)
+            buildList {
+                for (index in 0 until json.length()) {
+                    val phrase = json.optJSONObject(index)?.optString("phrase").orEmpty().trim()
+                    if (phrase.isNotEmpty() && !contains(phrase)) add(phrase)
+                    if (size >= 8) break
+                }
+            }
+        } catch (_: Exception) {
+            emptyList()
+        } finally {
+            connection?.disconnect()
+        }
+    }
+
     private fun openInCurrentTab(uri: String) {
         homePanel.visibility = View.GONE
         browserView.visibility = View.VISIBLE
@@ -371,7 +469,10 @@ class MainActivity : Activity() {
 
     private fun showHomePanel() {
         currentUrl = null
+        suppressSuggestions = true
         addressBar.setText("")
+        suppressSuggestions = false
+        suggestionAdapter.clear()
         homePanel.visibility = View.VISIBLE
         browserView.visibility = View.INVISIBLE
         progressBar.visibility = View.GONE
