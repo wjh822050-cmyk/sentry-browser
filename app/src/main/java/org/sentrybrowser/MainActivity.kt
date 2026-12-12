@@ -76,10 +76,34 @@ class MainActivity : Activity() {
     private var browserSessionOpened = false
     private var translationStage = "扩展尚未安装或网页脚本尚未启动"
     private val translationEvents = java.util.Collections.synchronizedList(mutableListOf<String>())
+    private var lastTranslationTexts: List<String> = emptyList()
+    private var lastTranslationLocations: List<String> = emptyList()
     private fun updateTranslationStage(stage: String) {
         translationStage = stage
         translationEvents.add("${System.currentTimeMillis()}: $stage")
-        while (translationEvents.size > 20) translationEvents.removeAt(0)
+        while (translationEvents.size > 80) translationEvents.removeAt(0)
+    }
+
+    private fun showTranslationDiagnostic(reason: String, failedText: String? = null, error: Throwable? = null) {
+        updateTranslationStage("翻译失败：$reason")
+        val history = synchronized(translationEvents) { translationEvents.joinToString("\\n") }
+        val failed = failedText?.takeIf { it.isNotBlank() }?.let { "\\n\\n失败文本：\\n$it" }.orEmpty()
+        val errorDetail = error?.let { "\\n\\n异常：${it.javaClass.simpleName}: ${it.localizedMessage ?: "无详细错误信息"}" }.orEmpty()
+        val allTexts = if (lastTranslationTexts.isEmpty()) "未取得网页正文文本" else lastTranslationTexts.mapIndexed { i, value ->
+            val location = lastTranslationLocations.getOrNull(i)?.let { " [$it]" }.orEmpty()
+            "${i + 1}.$location $value"
+        }.joinToString("\\n")
+        val report = "哨兵浏览器网页翻译诊断\\n版本：0.4.6\\n网页：${currentUrl ?: "未知"}\\n当前阶段：$translationStage\\n失败原因：$reason$errorDetail$failed\\n\\n本次提取的网页文本（${lastTranslationTexts.size} 段）：\\n$allTexts\\n\\n通信与处理事件：\\n$history"
+        runOnUiThread {
+            if (isFinishing || isDestroyed) return@runOnUiThread
+            AlertDialog.Builder(this).setTitle("网页翻译诊断").setMessage(report)
+                .setPositiveButton("关闭", null)
+                .setNeutralButton("复制完整诊断") { _, _ ->
+                    val clipboard = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                    clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Sentry Browser translation diagnostics", report))
+                    Toast.makeText(this, "完整翻译诊断已复制", Toast.LENGTH_SHORT).show()
+                }.show()
+        }
     }
     private var translationBridgeReady = false
     private var pageTranslationInProgress = false
@@ -90,15 +114,7 @@ class MainActivity : Activity() {
             translationRequestPending = false
             updateTranslationStage("等待网页脚本连接超时")
             val host = runCatching { android.net.Uri.parse(currentUrl).host }.getOrNull() ?: "未知"
-            val eventHistory = synchronized(translationEvents) { translationEvents.joinToString("\\n") }
-            val report = "哨兵浏览器网页翻译诊断\n版本：0.4.4\n当前阶段：$translationStage\n网页域名：$host\n通信事件记录：\n$eventHistory\n\n请将这份诊断信息发给开发者。"
-            AlertDialog.Builder(this).setTitle("网页翻译连接失败").setMessage(report)
-                .setPositiveButton("关闭", null)
-                .setNeutralButton("复制诊断") { _, _ ->
-                    val clipboard = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                    clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Translation diagnostics", report))
-                    Toast.makeText(this, "诊断信息已复制", Toast.LENGTH_SHORT).show()
-                }.show()
+            showTranslationDiagnostic("等待网页脚本连接超时；请检查扩展脚本是否启动、后台端口是否建立、nativeReady/bridgeReady 是否完成。")
         }
     }
 
@@ -795,11 +811,13 @@ class MainActivity : Activity() {
         if (texts.isEmpty()) {
             updateTranslationStage("网页脚本已响应，但没有提取到正文文本")
             pageTranslationInProgress = false
-            Toast.makeText(this, "当前网页没有找到可翻译的正文内容。", Toast.LENGTH_SHORT).show()
+            showTranslationDiagnostic("网页脚本已响应，但未提取到可翻译文本；可能是页面正文为空、文本被过滤、页面使用受限框架或内容尚未加载。")
             return
         }
 
-        updateTranslationStage("已收到网页正文，开始识别语言")
+        lastTranslationTexts = texts.toList()
+        lastTranslationLocations = emptyList()
+        updateTranslationStage("已收到网页正文（${texts.size} 段，${texts.sumOf { it.length }} 字符），开始识别语言")
         val identifier = LanguageIdentification.getClient()
         identifier.identifyLanguage(texts.take(12).joinToString(" "))
             .addOnSuccessListener { sourceCode ->
@@ -808,7 +826,7 @@ class MainActivity : Activity() {
                     !TranslateLanguage.getAllLanguages().contains(sourceLanguage)) {
                     identifier.close()
                     pageTranslationInProgress = false
-                    Toast.makeText(this, "暂时无法识别网页的主要语言。", Toast.LENGTH_LONG).show()
+                    showTranslationDiagnostic("无法识别网页主要语言（识别结果：$sourceCode）；可能是文本过短、混合语言或文本内容不足。")
                     return@addOnSuccessListener
                 }
                 if (sourceLanguage == TranslateLanguage.CHINESE) {
@@ -853,7 +871,7 @@ class MainActivity : Activity() {
                                     translator.close()
                                     pageTranslationInProgress = false
                                     runCatching { port.postMessage(JSONObject().put("type", "translationError")) }
-                                    Toast.makeText(this, "网页翻译中断，请稍后重试。", Toast.LENGTH_LONG).show()
+                                    showTranslationDiagnostic("第 ${index + 1}/${texts.size} 段翻译失败。", failedText = texts[index], error = it)
                                 }
                         }
                         translateNext(0)
@@ -861,13 +879,13 @@ class MainActivity : Activity() {
                     .addOnFailureListener {
                         translator.close()
                         pageTranslationInProgress = false
-                        Toast.makeText(this, "本地模型下载失败，请连接 Wi-Fi 后重试。", Toast.LENGTH_LONG).show()
+                        showTranslationDiagnostic("本地翻译模型下载或加载失败；当前下载策略要求 Wi-Fi。", error = it)
                     }
             }
             .addOnFailureListener {
                 identifier.close()
                 pageTranslationInProgress = false
-                Toast.makeText(this, "网页语言识别失败，请稍后重试。", Toast.LENGTH_LONG).show()
+                showTranslationDiagnostic("语言识别服务执行失败。", error = it)
             }
     }
 
