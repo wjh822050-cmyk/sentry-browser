@@ -133,6 +133,7 @@ class MainActivity : Activity() {
         suggestionPopup = PopupWindow(suggestionList, dp(280), dp(240), false).apply {
             isOutsideTouchable = true
             setBackgroundDrawable(ColorDrawable(Color.WHITE))
+            setInputMethodMode(PopupWindow.INPUT_METHOD_NEEDED)
             elevation = dp(8).toFloat()
         }
         addressBar.addTextChangedListener(object : TextWatcher {
