@@ -420,6 +420,14 @@ class MainActivity : Activity() {
             return
         }
 
+        suggestionAdapter.clear()
+        suggestionAdapter.add("正在获取相关搜索…")
+        suggestionAdapter.notifyDataSetChanged()
+        if (addressBar.hasFocus() && addressBar.isShown) {
+            suggestionPopup.width = addressBar.width.coerceAtLeast(dp(240))
+            suggestionPopup.showAsDropDown(addressBar)
+        }
+
         suggestionHandler.postDelayed({
             suggestionExecutor.execute {
                 val suggestions = fetchSearchSuggestions(trimmed)
@@ -459,6 +467,20 @@ class MainActivity : Activity() {
             }
         }
         if (googleSuggestions.isNotEmpty()) return googleSuggestions
+
+        val bingSuggestions = readSuggestionResponse(
+            URL("https://api.bing.com/osjson.aspx?query=$encoded")
+        ) { body ->
+            val values = JSONArray(body).optJSONArray(1) ?: JSONArray()
+            buildList {
+                for (index in 0 until values.length()) {
+                    val phrase = values.optString(index).trim()
+                    if (phrase.isNotEmpty() && !contains(phrase)) add(phrase)
+                    if (size >= 8) break
+                }
+            }
+        }
+        if (bingSuggestions.isNotEmpty()) return bingSuggestions
 
         return readSuggestionResponse(URL("https://duckduckgo.com/ac/?q=$encoded&type=list")) { body ->
             val values = JSONArray(body)
