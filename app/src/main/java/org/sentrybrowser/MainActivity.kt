@@ -625,12 +625,9 @@ class MainActivity : Activity() {
                     extension,
                     object : WebExtension.MessageDelegate {
                         override fun onConnect(port: WebExtension.Port) {
-                            translationPort = port
-                            if (translationRequestPending) {
-                                translationRequestPending = false
-                                runCatching { port.postMessage(JSONObject().put("type", "translatePage")) }
-                                    .onFailure { translationPort = null }
-                            }
+                            // Register the response handler before sending a queued request.
+                            // Otherwise a fast content-script response can arrive before the
+                            // delegate is attached and the page text is silently discarded.
                             port.setDelegate(object : WebExtension.PortDelegate {
                                 override fun onPortMessage(message: Any, port: WebExtension.Port) {
                                     val payload = message as? JSONObject ?: return
@@ -645,9 +642,23 @@ class MainActivity : Activity() {
                                 }
 
                                 override fun onDisconnect(port: WebExtension.Port) {
-                                    if (translationPort === port) translationPort = null
+                                    if (translationPort === port) {
+                                        translationPort = null
+                                        pageTranslationInProgress = false
+                                    }
                                 }
                             })
+                            translationPort = port
+                            if (translationRequestPending) {
+                                translationRequestPending = false
+                                pageTranslationInProgress = true
+                                runCatching { port.postMessage(JSONObject().put("type", "translatePage")) }
+                                    .onFailure {
+                                        pageTranslationInProgress = false
+                                        translationRequestPending = true
+                                        translationPort = null
+                                    }
+                            }
                         }
                     },
                     "sentry-browser"
