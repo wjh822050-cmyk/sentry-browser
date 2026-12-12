@@ -73,6 +73,8 @@ class MainActivity : Activity() {
     private var currentUrl: String? = null
     private var crashDialogShown = false
     private var translationPort: WebExtension.Port? = null
+    private var translationStage = "扩展尚未安装或网页脚本尚未启动"
+    private fun updateTranslationStage(stage: String) { translationStage = stage }
     private var translationBridgeReady = false
     private var pageTranslationInProgress = false
     private var translationRequestPending = false
@@ -80,7 +82,16 @@ class MainActivity : Activity() {
     private val translationConnectionTimeout = Runnable {
         if (translationRequestPending && !translationBridgeReady) {
             translationRequestPending = false
-            Toast.makeText(this, "网页翻译连接失败。请刷新网页后重试。", Toast.LENGTH_LONG).show()
+            updateTranslationStage("等待网页脚本连接超时")
+            val host = runCatching { android.net.Uri.parse(currentUrl).host }.getOrNull() ?: "未知"
+            val report = "哨兵浏览器网页翻译诊断\\n版本：0.4.3\\n当前阶段：$translationStage\\n网页域名：$host\\n\\n请将这份诊断信息发给开发者。"
+            AlertDialog.Builder(this).setTitle("网页翻译连接失败").setMessage(report)
+                .setPositiveButton("关闭", null)
+                .setNeutralButton("复制诊断") { _, _ ->
+                    val clipboard = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                    clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Translation diagnostics", report))
+                    Toast.makeText(this, "诊断信息已复制", Toast.LENGTH_SHORT).show()
+                }.show()
         }
     }
 
@@ -631,15 +642,18 @@ class MainActivity : Activity() {
         controller.ensureBuiltIn("resource://android/assets/sentry_translate_v2/", "page-translation@sentrybrowser.local").accept(
             { extension ->
                 if (extension == null) {
+                    updateTranslationStage("内置翻译扩展安装返回空结果")
                     runOnUiThread {
                         Toast.makeText(this, "网页翻译组件安装失败，请重启应用后重试。", Toast.LENGTH_LONG).show()
                     }
                     return@accept
                 }
+                updateTranslationStage("内置扩展已安装，正在注册原生消息代理")
                 session.webExtensionController.setMessageDelegate(
                     extension,
                     object : WebExtension.MessageDelegate {
                         override fun onConnect(port: WebExtension.Port) {
+                            runOnUiThread { updateTranslationStage("已触发原生 onConnect") }
                             // Register the response handler before sending a queued request.
                             // Otherwise a fast content-script response can arrive before the
                             // delegate is attached and the page text is silently discarded.
@@ -647,7 +661,9 @@ class MainActivity : Activity() {
                                 override fun onPortMessage(message: Any, port: WebExtension.Port) {
                                     val payload = message as? JSONObject ?: return
                                     when (payload.optString("type")) {
+                                        "contentReady" -> runOnUiThread { updateTranslationStage("网页脚本已收到 nativeReady，双向通信已建立") }
                                         "bridgeReady" -> runOnUiThread {
+                                            updateTranslationStage("已收到网页脚本 bridgeReady")
                                             if (translationPort === port) {
                                                 translationBridgeReady = true
                                                 if (translationRequestPending) {
@@ -665,6 +681,7 @@ class MainActivity : Activity() {
                                             }
                                         }
                                         "pageText" -> {
+                                            runOnUiThread { updateTranslationStage("网页正文已传到 Android 原生端") }
                                             val array = payload.optJSONArray("texts") ?: return
                                             val texts = ArrayList<String>(array.length())
                                             for (index in 0 until array.length()) {
@@ -677,6 +694,7 @@ class MainActivity : Activity() {
                                 }
 
                                 override fun onDisconnect(port: WebExtension.Port) {
+                                    runOnUiThread { updateTranslationStage("原生消息端口已断开") }
                                     if (translationPort === port) {
                                         translationPort = null
                                         translationBridgeReady = false
@@ -697,6 +715,7 @@ class MainActivity : Activity() {
                     },
                     "sentry-browser"
                 )
+                runOnUiThread { updateTranslationStage("扩展安装完成，消息代理已注册，等待网页脚本连接") }
                 // ensureBuiltIn may finish after a page has already loaded. In that
                 // case its content script was never injected into the current document.
                 // Reload once AFTER the session message delegate is registered so the
@@ -729,6 +748,7 @@ class MainActivity : Activity() {
         val port = translationPort
         if (port == null || !translationBridgeReady) {
             translationRequestPending = true
+            updateTranslationStage("用户点击翻译，正在等待网页脚本建立连接")
             translationConnectionHandler.removeCallbacks(translationConnectionTimeout)
             translationConnectionHandler.postDelayed(translationConnectionTimeout, 10000)
             Toast.makeText(this, "正在连接网页翻译…", Toast.LENGTH_SHORT).show()
@@ -739,6 +759,7 @@ class MainActivity : Activity() {
             return
         }
         pageTranslationInProgress = true
+        updateTranslationStage("连接已建立，已发送网页翻译请求")
         translationRequestPending = false
         runCatching { port.postMessage(JSONObject().put("type", "translatePage")) }
             .onFailure {
@@ -762,11 +783,13 @@ class MainActivity : Activity() {
             totalCharacters += text.length
         }
         if (texts.isEmpty()) {
+            updateTranslationStage("网页脚本已响应，但没有提取到正文文本")
             pageTranslationInProgress = false
             Toast.makeText(this, "当前网页没有找到可翻译的正文内容。", Toast.LENGTH_SHORT).show()
             return
         }
 
+        updateTranslationStage("已收到网页正文，开始识别语言")
         val identifier = LanguageIdentification.getClient()
         identifier.identifyLanguage(texts.take(12).joinToString(" "))
             .addOnSuccessListener { sourceCode ->
@@ -789,11 +812,13 @@ class MainActivity : Activity() {
                     .setSourceLanguage(sourceLanguage)
                     .setTargetLanguage(TranslateLanguage.CHINESE)
                     .build()
+                updateTranslationStage("语言识别成功，准备下载或加载本地翻译模型")
                 val translator = Translation.getClient(options)
                 val conditions = DownloadConditions.Builder().requireWifi().build()
                 Toast.makeText(this, "正在准备本地翻译模型…", Toast.LENGTH_SHORT).show()
                 translator.downloadModelIfNeeded(conditions)
                     .addOnSuccessListener {
+                        updateTranslationStage("本地翻译模型已就绪，正在逐段翻译")
                         val translated = ArrayList<String>(texts.size)
                         fun translateNext(index: Int) {
                             if (index >= texts.size) {
