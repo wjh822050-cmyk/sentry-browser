@@ -54,7 +54,6 @@ class MainActivity : Activity() {
     private lateinit var engineFailureText: TextView
     private lateinit var historyDatabase: BrowserHistoryDatabase
     private val historyExecutor = Executors.newSingleThreadExecutor()
-    private var currentPageTitle = ""
     private var diagnosticReportText: TextView? = null
 
     private var canGoBack = false
@@ -234,7 +233,6 @@ class MainActivity : Activity() {
             override fun onTitleChange(session: GeckoSession, title: String?) {
                 val safeTitle = title?.trim().orEmpty()
                 if (safeTitle.isNotEmpty()) {
-                    currentPageTitle = safeTitle
                     val pageUrl = currentUrl.orEmpty()
                     historyExecutor.execute { historyDatabase.updateTitleForUrl(pageUrl, safeTitle) }
                 }
@@ -276,7 +274,6 @@ class MainActivity : Activity() {
                     showHomePanel()
                 } else {
                     currentUrl = url
-                    currentPageTitle = url
                     if (url.startsWith("https://", true) || url.startsWith("http://", true)) {
                         historyExecutor.execute { historyDatabase.addVisit(url, url) }
                     }
