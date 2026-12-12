@@ -3,11 +3,6 @@ package org.sentrybrowser
 import android.app.Activity
 import android.app.AlertDialog
 import android.graphics.Color
-import android.graphics.Canvas
-import android.graphics.Paint
-import android.graphics.Path
-import android.graphics.LinearGradient
-import android.graphics.Shader
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
 import android.graphics.drawable.ClipDrawable
@@ -376,8 +371,6 @@ class MainActivity : Activity() {
                 GradientDrawable.Orientation.TOP_BOTTOM,
                 intArrayOf(Color.rgb(250, 251, 254), Color.rgb(237, 242, 249))
             )
-            addView(HomeEmblemView(this@MainActivity), LinearLayout.LayoutParams(dp(132), dp(132)))
-
             engineFailureText = TextView(this@MainActivity).apply {
                 textSize = 14f
                 setTextColor(Color.rgb(185, 28, 28))
@@ -396,54 +389,6 @@ class MainActivity : Activity() {
             }
             diagnosticReportText = reportView
             addView(reportView)
-        }
-    }
-
-    private inner class HomeEmblemView(context: android.content.Context) : View(context) {
-        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-
-        override fun onDraw(canvas: Canvas) {
-            super.onDraw(canvas)
-            val cx = width / 2f
-            val cy = height / 2f
-            val radius = minOf(width, height) * 0.46f
-            paint.shader = LinearGradient(
-                cx - radius, cy - radius, cx + radius, cy + radius,
-                Color.rgb(26, 47, 78), Color.rgb(49, 104, 151), Shader.TileMode.CLAMP
-            )
-            canvas.drawCircle(cx, cy, radius, paint)
-            paint.shader = null
-
-            paint.style = Paint.Style.STROKE
-            paint.strokeWidth = dp(2).toFloat()
-            paint.color = Color.argb(90, 255, 255, 255)
-            canvas.drawCircle(cx, cy, radius * 0.78f, paint)
-
-            val shield = Path().apply {
-                moveTo(cx, cy - radius * 0.52f)
-                lineTo(cx + radius * 0.39f, cy - radius * 0.34f)
-                lineTo(cx + radius * 0.34f, cy + radius * 0.12f)
-                cubicTo(cx + radius * 0.30f, cy + radius * 0.40f, cx + radius * 0.10f, cy + radius * 0.52f, cx, cy + radius * 0.59f)
-                cubicTo(cx - radius * 0.10f, cy + radius * 0.52f, cx - radius * 0.30f, cy + radius * 0.40f, cx - radius * 0.34f, cy + radius * 0.12f)
-                lineTo(cx - radius * 0.39f, cy - radius * 0.34f)
-                close()
-            }
-            paint.style = Paint.Style.FILL
-            paint.color = Color.WHITE
-            canvas.drawPath(shield, paint)
-
-            paint.style = Paint.Style.STROKE
-            paint.strokeWidth = dp(3).toFloat()
-            paint.strokeCap = Paint.Cap.ROUND
-            paint.strokeJoin = Paint.Join.ROUND
-            paint.color = Color.rgb(42, 91, 139)
-            val mark = Path().apply {
-                moveTo(cx - radius * 0.18f, cy + radius * 0.02f)
-                lineTo(cx - radius * 0.04f, cy + radius * 0.16f)
-                lineTo(cx + radius * 0.20f, cy - radius * 0.14f)
-            }
-            canvas.drawPath(mark, paint)
-            paint.style = Paint.Style.FILL
         }
     }
 
