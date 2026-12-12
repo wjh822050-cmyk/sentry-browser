@@ -3,6 +3,7 @@ package org.sentrybrowser
 import android.app.Activity
 import android.app.AlertDialog
 import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.os.Bundle
 import android.text.Editable
 import android.text.TextWatcher
@@ -11,9 +12,10 @@ import android.view.Gravity
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.widget.ArrayAdapter
-import android.widget.AutoCompleteTextView
+import android.widget.EditText
+import android.widget.ListView
+import android.widget.PopupWindow
 import android.widget.Button
-import android.widget.Filter
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ProgressBar
@@ -32,8 +34,9 @@ import java.nio.charset.StandardCharsets
 import java.util.concurrent.Executors
 
 class MainActivity : Activity() {
-    private lateinit var addressBar: AutoCompleteTextView
-    private lateinit var suggestionAdapter: SearchSuggestionAdapter
+    private lateinit var addressBar: EditText
+    private lateinit var suggestionAdapter: ArrayAdapter<String>
+    private lateinit var suggestionPopup: PopupWindow
     private val suggestionHandler = Handler(Looper.getMainLooper())
     private val suggestionExecutor = Executors.newSingleThreadExecutor()
     private var suggestionRequestId = 0
@@ -102,7 +105,7 @@ class MainActivity : Activity() {
             setBackgroundColor(Color.rgb(245, 247, 250))
         }
 
-        addressBar = AutoCompleteTextView(this).apply {
+        addressBar = EditText(this).apply {
             hint = "输入网址或搜索内容"
             setSingleLine(true)
             inputType = InputType.TYPE_CLASS_TEXT
@@ -111,18 +114,26 @@ class MainActivity : Activity() {
             setPadding(dp(12), 0, dp(12), 0)
         }
 
-        suggestionAdapter = SearchSuggestionAdapter(this)
-        addressBar.setAdapter(suggestionAdapter)
-        addressBar.threshold = 1
-        addressBar.setOnItemClickListener { _, _, position, _ ->
-            val selected = suggestionAdapter.getItem(position)?.toString().orEmpty()
-            if (selected.isNotBlank()) {
-                suppressSuggestions = true
-                addressBar.setText(selected)
-                addressBar.setSelection(selected.length)
-                suppressSuggestions = false
-                loadAddress()
+        suggestionAdapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, mutableListOf<String>())
+        val suggestionList = ListView(this).apply {
+            adapter = suggestionAdapter
+            dividerHeight = dp(1)
+            setOnItemClickListener { _, _, position, _ ->
+                val selected = suggestionAdapter.getItem(position).orEmpty()
+                if (selected.isNotBlank()) {
+                    suggestionPopup.dismiss()
+                    suppressSuggestions = true
+                    addressBar.setText(selected)
+                    addressBar.setSelection(selected.length)
+                    suppressSuggestions = false
+                    loadAddress()
+                }
             }
+        }
+        suggestionPopup = PopupWindow(suggestionList, dp(280), dp(240), false).apply {
+            isOutsideTouchable = true
+            setBackgroundDrawable(ColorDrawable(Color.WHITE))
+            elevation = dp(8).toFloat()
         }
         addressBar.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
@@ -272,42 +283,6 @@ class MainActivity : Activity() {
         showHomePanel()
     }
 
-    /**
-     * Keep all remote suggestions visible. The default ArrayAdapter filter
-     * applies a second prefix filter and can hide related phrases returned
-     * by the search provider.
-     */
-    private class SearchSuggestionAdapter(activity: Activity) :
-        ArrayAdapter<String>(activity, android.R.layout.simple_dropdown_item_1line) {
-        @Volatile
-        private var suggestions: List<String> = emptyList()
-
-        fun replaceSuggestions(items: List<String>) {
-            suggestions = items.toList()
-            clear()
-            addAll(suggestions)
-            notifyDataSetChanged()
-        }
-
-        override fun getFilter(): Filter = object : Filter() {
-            override fun performFiltering(constraint: CharSequence?): FilterResults {
-                val snapshot = suggestions
-                return FilterResults().apply {
-                    values = snapshot
-                    count = snapshot.size
-                }
-            }
-
-            override fun publishResults(constraint: CharSequence?, results: FilterResults?) {
-                @Suppress("UNCHECKED_CAST")
-                val items = results?.values as? List<String> ?: emptyList()
-                clear()
-                addAll(items)
-                notifyDataSetChanged()
-            }
-        }
-    }
-
     private fun createHomePanel(): LinearLayout {
         return LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -439,8 +414,8 @@ class MainActivity : Activity() {
 
         if (trimmed.length < 2 || trimmed.contains("://") ||
             (trimmed.contains('.') && !trimmed.contains(' '))) {
-            suggestionAdapter.replaceSuggestions(emptyList())
-            addressBar.dismissDropDown()
+            suggestionAdapter.clear()
+            suggestionPopup.dismiss()
             return
         }
 
@@ -451,11 +426,14 @@ class MainActivity : Activity() {
                     if (isFinishing || isDestroyed || requestId != suggestionRequestId ||
                         addressBar.text.toString().trim() != trimmed) return@runOnUiThread
 
-                    suggestionAdapter.replaceSuggestions(suggestions)
-                    if (suggestions.isNotEmpty() && addressBar.hasFocus()) {
-                        addressBar.showDropDown()
+                    suggestionAdapter.clear()
+                    suggestionAdapter.addAll(suggestions)
+                    suggestionAdapter.notifyDataSetChanged()
+                    if (suggestions.isNotEmpty() && addressBar.hasFocus() && addressBar.isShown) {
+                        suggestionPopup.width = addressBar.width.coerceAtLeast(dp(240))
+                        suggestionPopup.showAsDropDown(addressBar)
                     } else {
-                        addressBar.dismissDropDown()
+                        suggestionPopup.dismiss()
                     }
                 }
             }
@@ -530,8 +508,8 @@ class MainActivity : Activity() {
         suppressSuggestions = true
         addressBar.setText("")
         suppressSuggestions = false
-        suggestionAdapter.replaceSuggestions(emptyList())
-        addressBar.dismissDropDown()
+        suggestionAdapter.clear()
+        suggestionPopup.dismiss()
         homePanel.visibility = View.VISIBLE
         browserView.visibility = View.INVISIBLE
         progressBar.visibility = View.GONE
