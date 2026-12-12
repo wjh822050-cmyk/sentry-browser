@@ -13,6 +13,7 @@ import android.view.inputmethod.EditorInfo
 import android.widget.ArrayAdapter
 import android.widget.AutoCompleteTextView
 import android.widget.Button
+import android.widget.Filter
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ProgressBar
@@ -32,7 +33,7 @@ import java.util.concurrent.Executors
 
 class MainActivity : Activity() {
     private lateinit var addressBar: AutoCompleteTextView
-    private lateinit var suggestionAdapter: ArrayAdapter<String>
+    private lateinit var suggestionAdapter: SearchSuggestionAdapter
     private val suggestionHandler = Handler(Looper.getMainLooper())
     private val suggestionExecutor = Executors.newSingleThreadExecutor()
     private var suggestionRequestId = 0
@@ -110,7 +111,7 @@ class MainActivity : Activity() {
             setPadding(dp(12), 0, dp(12), 0)
         }
 
-        suggestionAdapter = ArrayAdapter(this, android.R.layout.simple_dropdown_item_1line, mutableListOf<String>())
+        suggestionAdapter = SearchSuggestionAdapter(this)
         addressBar.setAdapter(suggestionAdapter)
         addressBar.threshold = 1
         addressBar.setOnItemClickListener { _, _, position, _ ->
@@ -271,6 +272,42 @@ class MainActivity : Activity() {
         showHomePanel()
     }
 
+    /**
+     * Keep all remote suggestions visible. The default ArrayAdapter filter
+     * applies a second prefix filter and can hide related phrases returned
+     * by the search provider.
+     */
+    private class SearchSuggestionAdapter(activity: Activity) :
+        ArrayAdapter<String>(activity, android.R.layout.simple_dropdown_item_1line) {
+        @Volatile
+        private var suggestions: List<String> = emptyList()
+
+        fun replaceSuggestions(items: List<String>) {
+            suggestions = items.toList()
+            clear()
+            addAll(suggestions)
+            notifyDataSetChanged()
+        }
+
+        override fun getFilter(): Filter = object : Filter() {
+            override fun performFiltering(constraint: CharSequence?): FilterResults {
+                val snapshot = suggestions
+                return FilterResults().apply {
+                    values = snapshot
+                    count = snapshot.size
+                }
+            }
+
+            override fun publishResults(constraint: CharSequence?, results: FilterResults?) {
+                @Suppress("UNCHECKED_CAST")
+                val items = results?.values as? List<String> ?: emptyList()
+                clear()
+                addAll(items)
+                notifyDataSetChanged()
+            }
+        }
+    }
+
     private fun createHomePanel(): LinearLayout {
         return LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -402,7 +439,7 @@ class MainActivity : Activity() {
 
         if (trimmed.length < 2 || trimmed.contains("://") ||
             (trimmed.contains('.') && !trimmed.contains(' '))) {
-            suggestionAdapter.clear()
+            suggestionAdapter.replaceSuggestions(emptyList())
             addressBar.dismissDropDown()
             return
         }
@@ -414,9 +451,7 @@ class MainActivity : Activity() {
                     if (isFinishing || isDestroyed || requestId != suggestionRequestId ||
                         addressBar.text.toString().trim() != trimmed) return@runOnUiThread
 
-                    suggestionAdapter.clear()
-                    suggestionAdapter.addAll(suggestions)
-                    suggestionAdapter.notifyDataSetChanged()
+                    suggestionAdapter.replaceSuggestions(suggestions)
                     if (suggestions.isNotEmpty() && addressBar.hasFocus()) {
                         addressBar.showDropDown()
                     } else {
@@ -472,7 +507,8 @@ class MainActivity : Activity() {
         suppressSuggestions = true
         addressBar.setText("")
         suppressSuggestions = false
-        suggestionAdapter.clear()
+        suggestionAdapter.replaceSuggestions(emptyList())
+        addressBar.dismissDropDown()
         homePanel.visibility = View.VISIBLE
         browserView.visibility = View.INVISIBLE
         progressBar.visibility = View.GONE
