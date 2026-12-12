@@ -15,8 +15,8 @@ android {
         applicationId = "org.sentrybrowser"
         minSdk = 27
         targetSdk = 35
-        versionCode = 10
-        versionName = "0.4.6"
+        versionCode = 11
+        versionName = "0.4.7"
 
         // This APK is built for the user's ARM64 Android phone. Excluding
         // emulator-only x86 and unused 32-bit native payloads keeps downloads
@@ -41,6 +41,4 @@ android {
 dependencies {
     implementation("org.mozilla.geckoview:geckoview:162.0.20261204170453")
     implementation("androidx.core:core-splashscreen:1.2.0")
-    implementation("com.google.mlkit:translate:17.0.3")
-    implementation("com.google.mlkit:language-id:17.0.6")
 }
