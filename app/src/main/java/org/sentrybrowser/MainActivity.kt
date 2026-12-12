@@ -313,17 +313,20 @@ class MainActivity : Activity() {
                     depth: Int
                 ) {
                     entries.forEach { choice ->
+                        // Snapshot the GeckoView cross-module property once.
+                        // Kotlin cannot smart-cast public API properties from another module.
+                        val childItems = choice.items
                         when {
                             choice.separator -> {
                                 choices.add(choice)
                                 labels.add("────────")
                                 enabled.add(false)
                             }
-                            choice.items != null -> {
+                            childItems != null -> {
                                 choices.add(choice)
                                 labels.add("  ".repeat(depth) + choice.label)
                                 enabled.add(false)
-                                appendChoices(choice.items, depth + 1)
+                                appendChoices(childItems, depth + 1)
                             }
                             else -> {
                                 choices.add(choice)
