@@ -493,6 +493,9 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        suggestionHandler.removeCallbacksAndMessages(null)
+        suggestionRequestId += 1
+        suggestionExecutor.shutdownNow()
         if (::session.isInitialized) {
             browserView.releaseSession()
             session.close()
