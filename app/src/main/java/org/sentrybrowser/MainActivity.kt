@@ -62,6 +62,7 @@ class MainActivity : Activity() {
     private var crashDialogShown = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
         super.onCreate(savedInstanceState)
 
         val root = LinearLayout(this).apply {
@@ -308,30 +309,15 @@ class MainActivity : Activity() {
         return LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            setPadding(dp(24), dp(24), dp(24), dp(24))
             setBackgroundColor(Color.WHITE)
 
-            addView(TextView(this@MainActivity).apply {
-                text = "哨兵浏览器"
-                textSize = 28f
-                setTextColor(Color.rgb(31, 41, 55))
-                gravity = Gravity.CENTER
-            })
-
-            addView(TextView(this@MainActivity).apply {
-                text = "输入网址或搜索内容，开始浏览。"
-                textSize = 16f
-                setTextColor(Color.rgb(100, 116, 139))
-                gravity = Gravity.CENTER
-                setPadding(0, dp(12), 0, 0)
-            })
-
+            // Keep the failure message view available for diagnostics, but show no
+            // promotional or explanatory text on the normal home screen.
             engineFailureText = TextView(this@MainActivity).apply {
                 textSize = 14f
                 setTextColor(Color.rgb(185, 28, 28))
                 gravity = Gravity.CENTER
                 visibility = View.GONE
-                setPadding(0, dp(18), 0, 0)
             }
             addView(engineFailureText)
 
@@ -340,7 +326,6 @@ class MainActivity : Activity() {
                 setTextColor(Color.rgb(185, 28, 28))
                 setTextIsSelectable(true)
                 visibility = View.GONE
-                setPadding(0, dp(20), 0, 0)
             }
             diagnosticReportText = reportView
             addView(reportView)
