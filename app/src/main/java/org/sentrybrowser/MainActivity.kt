@@ -80,8 +80,8 @@ class MainActivity : Activity() {
         val navigationBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
-            setPadding(dp(6), dp(4), dp(6), dp(4))
-            setBackgroundColor(Color.rgb(245, 247, 250))
+            setPadding(dp(12), dp(12), dp(12), dp(8))
+            setBackgroundColor(Color.rgb(242, 245, 250))
         }
 
         backButton = createToolbarButton("后退", "后退")
@@ -107,9 +107,9 @@ class MainActivity : Activity() {
         listOf(backButton, forwardButton, homeButton, reloadButton, historyButton).forEach { button ->
             navigationBar.addView(
                 button,
-                LinearLayout.LayoutParams(0, dp(42), 1f).apply {
-                    marginStart = dp(2)
-                    marginEnd = dp(2)
+                LinearLayout.LayoutParams(0, dp(44), 1f).apply {
+                    marginStart = dp(3)
+                    marginEnd = dp(3)
                 }
             )
         }
@@ -117,17 +117,39 @@ class MainActivity : Activity() {
         val addressRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(8), dp(4), dp(8), dp(6))
-            setBackgroundColor(Color.rgb(245, 247, 250))
+            setPadding(dp(12), dp(4), dp(12), dp(12))
+            setBackgroundColor(Color.rgb(242, 245, 250))
         }
+
+        val addressField = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = GradientDrawable().apply {
+                setColor(Color.WHITE)
+                cornerRadius = dp(14).toFloat()
+                setStroke(dp(1), Color.rgb(220, 227, 237))
+            }
+            setPadding(dp(12), 0, dp(8), 0)
+        }
+
+        val searchMark = TextView(this).apply {
+            text = "⌕"
+            textSize = 27f
+            setTextColor(Color.rgb(105, 124, 148))
+            gravity = Gravity.CENTER
+        }
+        addressField.addView(searchMark, LinearLayout.LayoutParams(dp(28), dp(48)))
 
         addressBar = EditText(this).apply {
             hint = "输入网址或搜索内容"
             setSingleLine(true)
             inputType = InputType.TYPE_CLASS_TEXT
             imeOptions = EditorInfo.IME_ACTION_GO
-            textSize = 16f
-            setPadding(dp(12), 0, dp(12), 0)
+            textSize = 15f
+            setTextColor(Color.rgb(35, 49, 68))
+            setHintTextColor(Color.rgb(151, 163, 180))
+            background = ColorDrawable(Color.TRANSPARENT)
+            setPadding(dp(6), 0, dp(6), 0)
         }
 
         suggestionAdapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, mutableListOf<String>())
@@ -161,17 +183,22 @@ class MainActivity : Activity() {
         })
 
         val goButton = createToolbarButton("打开", "打开网址或搜索")
+        stylePrimaryButton(goButton)
         goButton.setOnClickListener { loadAddress() }
 
-        addressRow.addView(
+        addressField.addView(
             addressBar,
-            LinearLayout.LayoutParams(0, dp(48), 1f).apply {
-                marginEnd = dp(6)
+            LinearLayout.LayoutParams(0, dp(48), 1f)
+        )
+        addressRow.addView(
+            addressField,
+            LinearLayout.LayoutParams(0, dp(50), 1f).apply {
+                marginEnd = dp(9)
             }
         )
         addressRow.addView(
             goButton,
-            LinearLayout.LayoutParams(dp(68), dp(44))
+            LinearLayout.LayoutParams(dp(72), dp(48))
         )
 
         progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
@@ -443,16 +470,30 @@ class MainActivity : Activity() {
             isAllCaps = false
             minWidth = 0
             minHeight = 0
-            setPadding(dp(4), 0, dp(4), 0)
-            textSize = 14f
-            setTextColor(Color.rgb(38, 55, 76))
+            stateListAnimator = null
+            setPadding(dp(2), 0, dp(2), 0)
+            textSize = 13f
+            setTextColor(Color.rgb(49, 65, 87))
             background = GradientDrawable().apply {
                 setColor(Color.WHITE)
                 cornerRadius = dp(12).toFloat()
-                setStroke(dp(1), Color.rgb(225, 231, 239))
+                setStroke(dp(1), Color.rgb(224, 231, 240))
             }
-            elevation = dp(2).toFloat()
+            elevation = dp(1).toFloat()
         }
+    }
+
+    private fun stylePrimaryButton(button: Button) {
+        button.stateListAnimator = null
+        button.textSize = 14f
+        button.setTextColor(Color.WHITE)
+        button.background = GradientDrawable(
+            GradientDrawable.Orientation.LEFT_RIGHT,
+            intArrayOf(Color.rgb(30, 58, 95), Color.rgb(48, 91, 137))
+        ).apply {
+            cornerRadius = dp(14).toFloat()
+        }
+        button.elevation = dp(2).toFloat()
     }
 
     private fun loadAddress() {
