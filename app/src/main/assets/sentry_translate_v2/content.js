@@ -1,6 +1,5 @@
-let nativePort = null;
 let pageNodes = [];
-let reconnectTimer = null;
+let backgroundReady = false;
 
 function showNotice(message) {
   let notice = document.getElementById("__sentry_translation_notice");
@@ -13,6 +12,12 @@ function showNotice(message) {
   notice.textContent = message;
   clearTimeout(notice.__sentryTimer);
   notice.__sentryTimer = setTimeout(() => notice.remove(), 3200);
+}
+
+function sendToNative(payload) {
+  browser.runtime.sendMessage({ type: "toNative", payload }).catch(error => {
+    showNotice("翻译后台通信失败：" + String(error));
+  });
 }
 
 function collectPageText() {
@@ -38,87 +43,40 @@ function collectPageText() {
   return texts;
 }
 
-function scheduleReconnect() {
-  if (reconnectTimer !== null) return;
-  reconnectTimer = setTimeout(() => {
-    reconnectTimer = null;
-    connectNativePort();
-showNotice("翻译脚本已启动，正在连接浏览器原生端…");
-  }, 1000);
-}
+browser.runtime.onMessage.addListener(message => {
+  if (!message || message.type !== "fromNative") return;
+  const payload = message.payload;
+  if (!payload || typeof payload !== "object") return;
 
-function connectNativePort() {
-  if (nativePort) return;
-  let port;
-  try {
-    port = browser.runtime.connectNative("sentry-browser");
-  } catch (error) {
-    showNotice("原生翻译连接创建失败：" + String(error));
-    scheduleReconnect();
-    return;
-  }
-
-  nativePort = port;
-  let nativeReady = false;
-  const handshakeTimer = setTimeout(() => {
-    if (nativePort === port && !nativeReady) {
-      // A port can be created before GeckoView has attached its native
-      // MessageDelegate. Force a clean reconnect rather than keeping a
-      // half-open port forever.
-      showNotice("原生翻译端握手超时，正在重新连接…");
-      try { port.disconnect(); } catch (_) {}
+  if (payload.type === "nativeReady") {
+    backgroundReady = true;
+    sendToNative({ type: "bridgeReady" });
+    showNotice("翻译组件连接成功");
+  } else if (payload.type === "translatePage") {
+    if (!backgroundReady) {
+      showNotice("翻译后台尚未连接，请稍后重试。");
+      return;
     }
-  }, 5000);
-
-  port.onMessage.addListener((message) => {
-    if (!message || typeof message !== "object") return;
-    if (message.type === "nativeReady") {
-      nativeReady = true;
-      clearTimeout(handshakeTimer);
-      port.postMessage({ type: "contentReady" });
-      showNotice("翻译组件连接成功");
-    } else if (message.type === "translatePage") {
-      const texts = collectPageText();
-      if (!texts.length) {
-        showNotice("当前网页没有找到可翻译的正文。");
-        return;
-      }
-      port.postMessage({ type: "pageText", texts });
-      showNotice("正在翻译网页内容…");
-    } else if (message.type === "translated" && Array.isArray(message.translations)) {
-      const count = Math.min(pageNodes.length, message.translations.length);
-      for (let index = 0; index < count; index++) {
-        const entry = pageNodes[index];
-        if (entry && entry.node && entry.node.isConnected) {
-          entry.node.nodeValue = entry.leading + String(message.translations[index]) + entry.trailing;
-        }
-      }
-      showNotice("网页翻译完成");
-      pageNodes = [];
-    } else if (message.type === "translationError") {
-      showNotice("网页翻译中断，请重试。");
+    const texts = collectPageText();
+    if (!texts.length) {
+      showNotice("当前网页没有找到可翻译的正文。");
+      return;
     }
-  });
-
-  // Attach onDisconnect BEFORE sending the first message. A rejected native
-  // connection may disconnect immediately; registering afterwards can miss
-  // that event and leave nativePort permanently stale.
-  port.onDisconnect.addListener(() => {
-    clearTimeout(handshakeTimer);
-    if (nativePort === port) nativePort = null;
-    showNotice("翻译原生连接已断开，正在重试…");
-    scheduleReconnect();
-  });
-
-  try {
-    port.postMessage({ type: "bridgeReady" });
-  } catch (error) {
-    showNotice("翻译握手发送失败：" + String(error));
-    try { port.disconnect(); } catch (_) {}
-    if (nativePort === port) nativePort = null;
-    clearTimeout(handshakeTimer);
-    scheduleReconnect();
+    sendToNative({ type: "pageText", texts });
+    showNotice("正在翻译网页内容…");
+  } else if (payload.type === "translated" && Array.isArray(payload.translations)) {
+    const count = Math.min(pageNodes.length, payload.translations.length);
+    for (let index = 0; index < count; index++) {
+      const entry = pageNodes[index];
+      if (entry && entry.node && entry.node.isConnected) {
+        entry.node.nodeValue = entry.leading + String(payload.translations[index]) + entry.trailing;
+      }
+    }
+    showNotice("网页翻译完成");
+    pageNodes = [];
+  } else if (payload.type === "translationError") {
+    showNotice("网页翻译中断，请重试。");
   }
-}
+});
 
-connectNativePort();
+showNotice("翻译脚本已启动，正在等待后台通信…");
