@@ -62,6 +62,7 @@ class MainActivity : Activity() {
     private lateinit var progressBar: ProgressBar
     private lateinit var backButton: Button
     private lateinit var forwardButton: Button
+    private lateinit var translateButton: Button
     private lateinit var engineFailureText: TextView
     private lateinit var historyDatabase: BrowserHistoryDatabase
     private val historyExecutor = Executors.newSingleThreadExecutor()
@@ -98,7 +99,8 @@ class MainActivity : Activity() {
         val homeButton = createToolbarButton("主页", "主页")
         val reloadButton = createToolbarButton("刷新", "刷新")
         val historyButton = createToolbarButton("历史", "浏览历史记录")
-        val translateButton = createToolbarButton("翻译网页", "将当前网页内容翻译为简体中文")
+        translateButton = createToolbarButton("翻译网页", "仅翻译当前正在浏览的网页正文")
+        translateButton.visibility = View.GONE
         translateButton.setOnClickListener { requestPageTranslation() }
 
         backButton.isEnabled = false
@@ -341,6 +343,7 @@ class MainActivity : Activity() {
 
         session.setProgressDelegate(object : GeckoSession.ProgressDelegate {
             override fun onPageStart(session: GeckoSession, url: String) {
+                translateButton.visibility = View.GONE
                 if (url == "about:blank") {
                     showHomePanel()
                 } else {
@@ -361,6 +364,9 @@ class MainActivity : Activity() {
             override fun onPageStop(session: GeckoSession, success: Boolean) {
                 progressBar.visibility = View.GONE
                 progressBar.progress = 0
+                translateButton.visibility = if (success && currentUrl?.let {
+                    it.startsWith("https://", true) || it.startsWith("http://", true)
+                } == true) View.VISIBLE else View.GONE
             }
 
             override fun onProgressChange(session: GeckoSession, progress: Int) {
@@ -656,6 +662,12 @@ class MainActivity : Activity() {
     }
 
     private fun requestPageTranslation() {
+        val pageUrl = currentUrl
+        if (pageUrl.isNullOrBlank() ||
+            !(pageUrl.startsWith("https://", true) || pageUrl.startsWith("http://", true))) {
+            translateButton.visibility = View.GONE
+            return
+        }
         val port = translationPort
         if (port == null) {
             translationRequestPending = true
@@ -809,6 +821,7 @@ class MainActivity : Activity() {
 
     private fun showHomePanel() {
         currentUrl = null
+        translateButton.visibility = View.GONE
         suppressSuggestions = true
         addressBar.setText("")
         suppressSuggestions = false
