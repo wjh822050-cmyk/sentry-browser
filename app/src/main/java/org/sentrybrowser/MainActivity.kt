@@ -344,6 +344,11 @@ class MainActivity : Activity() {
         session.setProgressDelegate(object : GeckoSession.ProgressDelegate {
             override fun onPageStart(session: GeckoSession, url: String) {
                 translateButton.visibility = View.GONE
+                // A navigation invalidates the previous document's translation
+                // port and any queued/in-flight request.
+                translationPort = null
+                translationRequestPending = false
+                pageTranslationInProgress = false
                 if (url == "about:blank") {
                     showHomePanel()
                 } else {
