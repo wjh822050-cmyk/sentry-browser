@@ -20,25 +20,19 @@ import android.widget.ListView
 import android.widget.PopupWindow
 import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
-import com.google.mlkit.nl.languageid.LanguageIdentification
-import com.google.mlkit.common.model.DownloadConditions
-import com.google.mlkit.nl.translate.TranslateLanguage
-import com.google.mlkit.nl.translate.Translation
-import com.google.mlkit.nl.translate.TranslatorOptions
 import org.mozilla.geckoview.AllowOrDeny
 import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.GeckoView
-import org.mozilla.geckoview.WebExtension
 import android.os.Handler
 import android.os.Looper
 import org.json.JSONArray
-import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
@@ -56,13 +50,16 @@ class MainActivity : Activity() {
     private val suggestionExecutor = Executors.newSingleThreadExecutor()
     private var suggestionRequestId = 0
     private var suppressSuggestions = false
-    private lateinit var session: GeckoSession
+    private data class BrowserTab(val id:Int,val session:GeckoSession,var url:String?=null,var title:String="新标签页",var canGoBack:Boolean=false,var canGoForward:Boolean=false)
+    private val tabs= mutableListOf<BrowserTab>()
+    private var activeTab:BrowserTab?=null
+    private var nextTabId=1
+    private lateinit var tabBar:LinearLayout
     private lateinit var browserView: GeckoView
     private lateinit var homePanel: LinearLayout
     private lateinit var progressBar: ProgressBar
     private lateinit var backButton: Button
     private lateinit var forwardButton: Button
-    private lateinit var translateButton: Button
     private lateinit var engineFailureText: TextView
     private lateinit var historyDatabase: BrowserHistoryDatabase
     private val historyExecutor = Executors.newSingleThreadExecutor()
@@ -72,51 +69,6 @@ class MainActivity : Activity() {
     private var canGoForward = false
     private var currentUrl: String? = null
     private var crashDialogShown = false
-    private var translationPort: WebExtension.Port? = null
-    private var browserSessionOpened = false
-    private var translationStage = "扩展尚未安装或网页脚本尚未启动"
-    private val translationEvents = java.util.Collections.synchronizedList(mutableListOf<String>())
-    private var lastTranslationTexts: List<String> = emptyList()
-    private var lastTranslationLocations: List<String> = emptyList()
-    private fun updateTranslationStage(stage: String) {
-        translationStage = stage
-        translationEvents.add("${System.currentTimeMillis()}: $stage")
-        while (translationEvents.size > 80) translationEvents.removeAt(0)
-    }
-
-    private fun showTranslationDiagnostic(reason: String, failedText: String? = null, error: Throwable? = null) {
-        updateTranslationStage("翻译失败：$reason")
-        val history = synchronized(translationEvents) { translationEvents.joinToString("\n") }
-        val failed = failedText?.takeIf { it.isNotBlank() }?.let { "\n\n失败文本：\n$it" }.orEmpty()
-        val errorDetail = error?.let { "\n\n异常：${it.javaClass.simpleName}: ${it.localizedMessage ?: "无详细错误信息"}" }.orEmpty()
-        val allTexts = if (lastTranslationTexts.isEmpty()) "未取得网页正文文本" else lastTranslationTexts.mapIndexed { i, value ->
-            val location = lastTranslationLocations.getOrNull(i)?.let { " [$it]" }.orEmpty()
-            "${i + 1}.$location $value"
-        }.joinToString("\n")
-        val report = "哨兵浏览器网页翻译诊断\n版本：0.4.6\n网页：${currentUrl ?: "未知"}\n当前阶段：$translationStage\n失败原因：$reason$errorDetail$failed\n\n本次提取的网页文本（${lastTranslationTexts.size} 段）：\n$allTexts\n\n通信与处理事件：\n$history"
-        runOnUiThread {
-            if (isFinishing || isDestroyed) return@runOnUiThread
-            AlertDialog.Builder(this).setTitle("网页翻译诊断").setMessage(report)
-                .setPositiveButton("关闭", null)
-                .setNeutralButton("复制完整诊断") { _, _ ->
-                    val clipboard = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                    clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Sentry Browser translation diagnostics", report))
-                    Toast.makeText(this, "完整翻译诊断已复制", Toast.LENGTH_SHORT).show()
-                }.show()
-        }
-    }
-    private var translationBridgeReady = false
-    private var pageTranslationInProgress = false
-    private var translationRequestPending = false
-    private val translationConnectionHandler = Handler(Looper.getMainLooper())
-    private val translationConnectionTimeout = Runnable {
-        if (translationRequestPending && !translationBridgeReady) {
-            translationRequestPending = false
-            updateTranslationStage("等待网页脚本连接超时")
-            showTranslationDiagnostic("等待网页脚本连接超时；请检查扩展脚本是否启动、后台端口是否建立、nativeReady/bridgeReady 是否完成。")
-        }
-    }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
         requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
@@ -140,10 +92,6 @@ class MainActivity : Activity() {
         val homeButton = createToolbarButton("主页", "主页")
         val reloadButton = createToolbarButton("刷新", "刷新")
         val historyButton = createToolbarButton("历史", "浏览历史记录")
-        translateButton = createToolbarButton("翻译网页", "仅翻译当前正在浏览的网页正文")
-        translateButton.visibility = View.GONE
-        translateButton.setOnClickListener { requestPageTranslation() }
-
         backButton.isEnabled = false
         forwardButton.isEnabled = false
         backButton.setOnClickListener {
@@ -158,7 +106,7 @@ class MainActivity : Activity() {
         }
         historyButton.setOnClickListener { showHistory() }
 
-        listOf(backButton, forwardButton, homeButton, reloadButton, historyButton, translateButton).forEach { button ->
+        listOf(backButton, forwardButton, homeButton, reloadButton, historyButton).forEach { button ->
             navigationBar.addView(
                 button,
                 LinearLayout.LayoutParams(0, dp(44), 1f).apply {
@@ -283,6 +231,9 @@ class MainActivity : Activity() {
             visibility = View.GONE
         }
 
+        val tabScroll=HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled=false; setBackgroundColor(Color.rgb(242,245,250)) }
+        tabBar=LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL; gravity=Gravity.CENTER_VERTICAL; setPadding(dp(10),dp(3),dp(10),dp(7)) }
+        tabScroll.addView(tabBar,HorizontalScrollView.LayoutParams(HorizontalScrollView.LayoutParams.WRAP_CONTENT,HorizontalScrollView.LayoutParams.WRAP_CONTENT))
         val browserContainer = FrameLayout(this)
         browserView = GeckoView(this).apply {
             visibility = View.INVISIBLE
@@ -306,6 +257,7 @@ class MainActivity : Activity() {
 
         root.addView(navigationBar)
         root.addView(addressRow)
+        root.addView(tabScroll)
         root.addView(
             progressBar,
             LinearLayout.LayoutParams(
@@ -327,108 +279,278 @@ class MainActivity : Activity() {
         setContentView(root)
         historyDatabase = BrowserHistoryDatabase(this)
 
-        session = GeckoSession()
+        createTab(true)
+        showHomePanel()
+    }
+
+    private fun configureTabSession(tab: BrowserTab) {
+        val session = tab.session
         // GeckoView requires a content delegate before the session is opened.
         session.setContentDelegate(object : GeckoSession.ContentDelegate {
             override fun onCrash(session: GeckoSession) {
                 (application as SentryApplication).recordDiagnostic(
                     "GeckoView content process crashed while a page was open."
                 )
-                showEngineFailure("浏览引擎内容进程发生崩溃。诊断记录已保存在本机。")
+                if (activeTab?.id == tab.id) showEngineFailure("浏览引擎内容进程发生崩溃。诊断记录已保存在本机。")
             }
 
             override fun onKill(session: GeckoSession) {
                 (application as SentryApplication).recordDiagnostic(
                     "GeckoView content process was killed by the system."
                 )
-                showEngineFailure("浏览引擎内容进程被系统终止。诊断记录已保存在本机。")
+                if (activeTab?.id == tab.id) showEngineFailure("浏览引擎内容进程被系统终止。诊断记录已保存在本机。")
             }
 
             override fun onTitleChange(session: GeckoSession, title: String?) {
                 val safeTitle = title?.trim().orEmpty()
                 if (safeTitle.isNotEmpty()) {
-                    val pageUrl = currentUrl.orEmpty()
+                    tab.title = safeTitle
+                    if (activeTab?.id == tab.id) refreshTabBar()
+                    val pageUrl = tab.url.orEmpty()
                     historyExecutor.execute { historyDatabase.updateTitleForUrl(pageUrl, safeTitle) }
                 }
             }
         })
 
+        // Handle HTML <select> controls through GeckoView's prompt delegate.
+        // This is required for country/region selectors and other site dropdowns.
+        session.setPromptDelegate(object : GeckoSession.PromptDelegate {
+            override fun onChoicePrompt(
+                session: GeckoSession,
+                prompt: GeckoSession.PromptDelegate.ChoicePrompt
+            ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> {
+                val result = GeckoResult<GeckoSession.PromptDelegate.PromptResponse>()
+                val choices = mutableListOf<GeckoSession.PromptDelegate.ChoicePrompt.Choice>()
+                val labels = mutableListOf<String>()
+                val enabled = mutableListOf<Boolean>()
+
+                fun appendChoices(
+                    entries: Array<GeckoSession.PromptDelegate.ChoicePrompt.Choice>,
+                    depth: Int
+                ) {
+                    entries.forEach { choice ->
+                        // Snapshot the GeckoView cross-module property once.
+                        // Kotlin cannot smart-cast public API properties from another module.
+                        val childItems = choice.items
+                        when {
+                            choice.separator -> {
+                                choices.add(choice)
+                                labels.add("────────")
+                                enabled.add(false)
+                            }
+                            childItems != null -> {
+                                choices.add(choice)
+                                labels.add("  ".repeat(depth) + choice.label)
+                                enabled.add(false)
+                                appendChoices(childItems, depth + 1)
+                            }
+                            else -> {
+                                choices.add(choice)
+                                labels.add("  ".repeat(depth) + choice.label)
+                                enabled.add(!choice.disabled)
+                            }
+                        }
+                    }
+                }
+
+                appendChoices(prompt.choices, 0)
+                if (choices.isEmpty()) {
+                    result.complete(prompt.dismiss())
+                    return result
+                }
+
+                val adapter = object : ArrayAdapter<String>(
+                    this@MainActivity,
+                    android.R.layout.simple_list_item_single_choice,
+                    labels
+                ) {
+                    override fun areAllItemsEnabled(): Boolean = false
+                    override fun isEnabled(position: Int): Boolean =
+                        enabled.getOrNull(position) == true
+                }
+
+                val initialSelected = choices.indexOfFirst {
+                    it.selected && it.items == null && !it.separator
+                }
+                var selectedIndex = initialSelected
+                val title = prompt.title?.takeIf { it.isNotBlank() }
+                    ?: prompt.message?.takeIf { it.isNotBlank() }
+                    ?: "请选择"
+
+                val builder = AlertDialog.Builder(this@MainActivity)
+                    .setTitle(title)
+
+                when (prompt.type) {
+                    GeckoSession.PromptDelegate.ChoicePrompt.Type.MENU -> {
+                        builder.setAdapter(adapter) { dialog, which ->
+                            if (enabled.getOrNull(which) == true) {
+                                result.complete(prompt.confirm(choices[which]))
+                                dialog.dismiss()
+                            }
+                        }
+                        builder.setNegativeButton("取消") { _, _ ->
+                            if (!prompt.isComplete) result.complete(prompt.dismiss())
+                        }
+                    }
+                    GeckoSession.PromptDelegate.ChoicePrompt.Type.SINGLE -> {
+                        builder.setSingleChoiceItems(adapter, initialSelected) { _, which ->
+                            if (enabled.getOrNull(which) == true) selectedIndex = which
+                        }
+                        builder.setPositiveButton("确定") { _, _ ->
+                            if (selectedIndex in choices.indices &&
+                                enabled.getOrNull(selectedIndex) == true
+                            ) {
+                                result.complete(prompt.confirm(choices[selectedIndex]))
+                            } else {
+                                result.complete(prompt.dismiss())
+                            }
+                        }
+                        builder.setNegativeButton("取消") { _, _ ->
+                            if (!prompt.isComplete) result.complete(prompt.dismiss())
+                        }
+                    }
+                    GeckoSession.PromptDelegate.ChoicePrompt.Type.MULTIPLE -> {
+                        val checked = BooleanArray(choices.size) { index ->
+                            choices[index].selected && enabled[index]
+                        }
+                        builder.setMultiChoiceItems(labels.toTypedArray(), checked) { dialog, which, isChecked ->
+                            if (enabled.getOrNull(which) == true) {
+                                checked[which] = isChecked
+                            } else {
+                                (dialog as AlertDialog).listView.setItemChecked(which, checked[which])
+                            }
+                        }
+                        builder.setPositiveButton("确定") { _, _ ->
+                            val selected = choices.indices
+                                .filter { enabled[it] && checked[it] }
+                                .map { choices[it] }
+                                .toTypedArray()
+                            result.complete(prompt.confirm(selected))
+                        }
+                        builder.setNegativeButton("取消") { _, _ ->
+                            if (!prompt.isComplete) result.complete(prompt.dismiss())
+                        }
+                    }
+                    else -> {
+                        result.complete(prompt.dismiss())
+                        return result
+                    }
+                }
+
+                val dialog = builder.create()
+                dialog.setOnCancelListener {
+                    if (!prompt.isComplete) result.complete(prompt.dismiss())
+                }
+                dialog.show()
+                return result
+            }
+        })
+
         session.setNavigationDelegate(object : GeckoSession.NavigationDelegate {
             override fun onCanGoBack(session: GeckoSession, canGoBack: Boolean) {
-                this@MainActivity.canGoBack = canGoBack
-                backButton.isEnabled = canGoBack
+                tab.canGoBack = canGoBack
+                if (activeTab?.id == tab.id) { this@MainActivity.canGoBack = canGoBack; backButton.isEnabled = canGoBack }
             }
 
             override fun onCanGoForward(session: GeckoSession, canGoForward: Boolean) {
-                this@MainActivity.canGoForward = canGoForward
-                forwardButton.isEnabled = canGoForward
+                tab.canGoForward = canGoForward
+                if (activeTab?.id == tab.id) { this@MainActivity.canGoForward = canGoForward; forwardButton.isEnabled = canGoForward }
             }
 
-            override fun onLoadRequest(
-                session: GeckoSession,
-                request: GeckoSession.NavigationDelegate.LoadRequest
-            ): GeckoResult<AllowOrDeny>? {
-                // This first version has one tab, so open target=_blank links in the current tab.
-                if (request.target == GeckoSession.NavigationDelegate.TARGET_WINDOW_NEW) {
-                    val uri = request.uri
-                    if (uri.startsWith("https://", ignoreCase = true) ||
-                        uri.startsWith("http://", ignoreCase = true)
-                    ) {
-                        openInCurrentTab(uri)
-                    }
-                    return GeckoResult.deny()
-                }
-                return null
+            override fun onNewSession(session: GeckoSession, uri: String): GeckoResult<GeckoSession>? {
+                if (!uri.startsWith("https://", true) && !uri.startsWith("http://", true)) return null
+                val created = createTab(switchTo = true)
+                return GeckoResult<GeckoSession>().also { it.complete(created.session) }
             }
         })
 
         session.setProgressDelegate(object : GeckoSession.ProgressDelegate {
             override fun onPageStart(session: GeckoSession, url: String) {
-                translateButton.visibility = View.GONE
-                // A navigation invalidates the previous document's translation
-                // port and any queued/in-flight request.
-                translationPort = null
-                translationBridgeReady = false
-                translationRequestPending = false
-                pageTranslationInProgress = false
-                translationConnectionHandler.removeCallbacks(translationConnectionTimeout)
                 if (url == "about:blank") {
-                    showHomePanel()
+                    tab.url = null
+                    tab.title = "新标签页"
+                    if (activeTab?.id == tab.id) {
+                        showHomePanel()
+                        refreshTabBar()
+                    }
                 } else {
-                    currentUrl = url
+                    tab.url = url
                     if (url.startsWith("https://", true) || url.startsWith("http://", true)) {
                         historyExecutor.execute { historyDatabase.addVisit(url, url) }
                     }
-                    suppressSuggestions = true
-                    addressBar.setText(url)
-                    addressBar.setSelection(addressBar.text.length)
-                    suppressSuggestions = false
-                    homePanel.visibility = View.GONE
-                    browserView.visibility = View.VISIBLE
+                    if (activeTab?.id == tab.id) {
+                        currentUrl = url
+                        suppressSuggestions = true
+                        addressBar.setText(url)
+                        addressBar.setSelection(addressBar.text.length)
+                        suppressSuggestions = false
+                        homePanel.visibility = View.GONE
+                        browserView.visibility = View.VISIBLE
+                    }
                 }
-                progressBar.visibility = View.VISIBLE
+                if (activeTab?.id == tab.id) progressBar.visibility = View.VISIBLE
             }
 
             override fun onPageStop(session: GeckoSession, success: Boolean) {
-                progressBar.visibility = View.GONE
-                progressBar.progress = 0
-                translateButton.visibility = if (success && currentUrl?.let {
-                    it.startsWith("https://", true) || it.startsWith("http://", true)
-                } == true) View.VISIBLE else View.GONE
+                if (activeTab?.id == tab.id) { progressBar.visibility = View.GONE; progressBar.progress = 0 }
             }
 
             override fun onProgressChange(session: GeckoSession, progress: Int) {
-                progressBar.progress = progress
+                if (activeTab?.id == tab.id) progressBar.progress = progress
             }
         })
 
-        // Attach the view first, but do not open the session until the built-in
-        // translation extension and its session-scoped native message delegate
-        // have both been registered. This prevents the first content script from
-        // racing ahead of the native messaging endpoint.
-        browserView.setSession(session)
-        showHomePanel()
-        installPageTranslationExtension()
+        session.open((application as SentryApplication).geckoRuntime)
+    }
+
+    private fun createTab(switchTo:Boolean):BrowserTab {
+        val tab=BrowserTab(nextTabId++,GeckoSession())
+        tabs.add(tab)
+        configureTabSession(tab)
+        if(switchTo) switchToTab(tab)
+        return tab
+    }
+
+    private fun switchToTab(tab:BrowserTab) {
+        if(activeTab?.id==tab.id) return
+        if(activeTab!=null) browserView.releaseSession()
+        activeTab=tab
+        browserView.setSession(tab.session)
+        canGoBack=tab.canGoBack; canGoForward=tab.canGoForward
+        backButton.isEnabled=canGoBack; forwardButton.isEnabled=canGoForward
+        currentUrl=tab.url
+        if(tab.url.isNullOrBlank()) showHomePanel() else {
+            suppressSuggestions=true; addressBar.setText(tab.url); addressBar.setSelection(addressBar.text.length); suppressSuggestions=false
+            homePanel.visibility=View.GONE; browserView.visibility=View.VISIBLE
+        }
+        refreshTabBar()
+    }
+
+    private fun closeTab(tab:BrowserTab) {
+        if(tabs.size==1) {
+            tab.session.loadUri("about:blank"); tab.url=null; tab.title="新标签页"; showHomePanel(); refreshTabBar(); return
+        }
+        val index=tabs.indexOf(tab); val wasActive=activeTab?.id==tab.id
+        if(wasActive) browserView.releaseSession()
+        tabs.remove(tab); tab.session.close()
+        if(wasActive) { val next=tabs.getOrNull(index.coerceAtMost(tabs.lastIndex)) ?: tabs.last(); activeTab=null; switchToTab(next) }
+        else refreshTabBar()
+    }
+
+    private fun refreshTabBar() {
+        if(!::tabBar.isInitialized) return
+        tabBar.removeAllViews()
+        tabs.forEach { tab ->
+            val chip=LinearLayout(this).apply {
+                orientation=LinearLayout.HORIZONTAL; gravity=Gravity.CENTER_VERTICAL
+                background=GradientDrawable().apply { setColor(if(activeTab?.id==tab.id) Color.rgb(220,232,247) else Color.WHITE); cornerRadius=dp(10).toFloat(); setStroke(dp(1),Color.rgb(220,227,237)) }
+            }
+            val label=Button(this).apply { text=tab.title.take(14); isAllCaps=false; minWidth=0; minHeight=0; textSize=12f; setTextColor(Color.rgb(49,65,87)); setBackgroundColor(Color.TRANSPARENT); setPadding(dp(10),0,dp(4),0); setOnClickListener { switchToTab(tab) } }
+            val close=Button(this).apply { text="×"; isAllCaps=false; minWidth=dp(32); minHeight=dp(36); textSize=18f; setTextColor(Color.rgb(100,116,139)); setBackgroundColor(Color.TRANSPARENT); setOnClickListener { closeTab(tab) } }
+            chip.addView(label); chip.addView(close)
+            tabBar.addView(chip,LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT,dp(38)).apply { marginEnd=dp(6) })
+        }
+        tabBar.addView(createToolbarButton("+","新建标签页").apply { setOnClickListener { createTab(true) } },LinearLayout.LayoutParams(dp(42),dp(38)))
     }
 
     private fun createHomePanel(): LinearLayout {
@@ -660,245 +782,6 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun installPageTranslationExtension() {
-        val controller = (application as SentryApplication).geckoRuntime.webExtensionController
-        controller.ensureBuiltIn("resource://android/assets/sentry_translate_v2/", "page-translation@sentrybrowser.local").accept(
-            { extension ->
-                if (extension == null) {
-                    updateTranslationStage("内置翻译扩展安装返回空结果")
-                    runOnUiThread {
-                        Toast.makeText(this, "网页翻译组件安装失败，请重启应用后重试。", Toast.LENGTH_LONG).show()
-                    }
-                    return@accept
-                }
-                updateTranslationStage("内置扩展已安装，正在注册原生消息代理")
-                // Native messaging is owned by the extension background context.
-                // Content scripts communicate with that background script using runtime messages.
-                extension.setMessageDelegate(
-                    object : WebExtension.MessageDelegate {
-                        override fun onConnect(port: WebExtension.Port) {
-                            runOnUiThread { updateTranslationStage("已触发原生 onConnect") }
-                            // Register the response handler before sending a queued request.
-                            // Otherwise a fast content-script response can arrive before the
-                            // delegate is attached and the page text is silently discarded.
-                            port.setDelegate(object : WebExtension.PortDelegate {
-                                override fun onPortMessage(message: Any, port: WebExtension.Port) {
-                                    val payload = message as? JSONObject ?: return
-                                    when (payload.optString("type")) {
-                                        "contentReady" -> runOnUiThread { updateTranslationStage("网页脚本已收到 nativeReady，双向通信已建立") }
-                                        "bridgeReady" -> runOnUiThread {
-                                            updateTranslationStage("已收到网页脚本 bridgeReady")
-                                            if (translationPort === port) {
-                                                translationBridgeReady = true
-                                                if (translationRequestPending) {
-                                                    translationConnectionHandler.removeCallbacks(translationConnectionTimeout)
-                                                    translationRequestPending = false
-                                                    pageTranslationInProgress = true
-                                                    runCatching { port.postMessage(JSONObject().put("type", "translatePage")) }
-                                                        .onFailure {
-                                                            translationBridgeReady = false
-                                                            translationPort = null
-                                                            pageTranslationInProgress = false
-                                                            Toast.makeText(this@MainActivity, "网页翻译连接中断，请刷新网页后重试。", Toast.LENGTH_LONG).show()
-                                                        }
-                                                }
-                                            }
-                                        }
-                                        "bridgeDiagnostic" -> {
-                                            val reason = payload.optString("reason", "网页翻译通信失败")
-                                            val detail = payload.optString("detail", "")
-                                            runOnUiThread { showTranslationDiagnostic("$reason；阶段：${payload.optString("stage", "未知")}；详情：$detail") }
-                                        }
-                                        "pageText" -> {
-                                            runOnUiThread { updateTranslationStage("网页正文已传到 Android 原生端") }
-                                            val array = payload.optJSONArray("texts") ?: return
-                                            val texts = ArrayList<String>(array.length())
-                                            for (index in 0 until array.length()) {
-                                                val value = array.optString(index).trim()
-                                                if (value.isNotEmpty()) texts.add(value)
-                                            }
-                                            val locations = payload.optJSONArray("locations")
-                                            val locationList = ArrayList<String>()
-                                            if (locations != null) {
-                                                for (index in 0 until locations.length()) locationList.add(locations.optString(index))
-                                            }
-                                            lastTranslationLocations = locationList
-                                            runOnUiThread { translatePageTextNodes(port, texts) }
-                                        }
-                                    }
-                                }
-
-                                override fun onDisconnect(port: WebExtension.Port) {
-                                    runOnUiThread { updateTranslationStage("原生消息端口已断开") }
-                                    if (translationPort === port) {
-                                        translationPort = null
-                                        translationBridgeReady = false
-                                        pageTranslationInProgress = false
-                                    }
-                                }
-                            })
-                            translationPort = port
-                            translationBridgeReady = false
-                            // Confirm that the native delegate is attached. The content
-                            // script retries if this acknowledgement does not arrive.
-                            runCatching { port.postMessage(JSONObject().put("type", "nativeReady")) }
-                                .onFailure {
-                                    translationPort = null
-                                    translationBridgeReady = false
-                                }
-                        }
-                    },
-                    "sentry-browser"
-                )
-                runOnUiThread { updateTranslationStage("扩展安装完成，后台原生消息代理已注册，等待网页脚本") }
-                // Open the session only after the extension's native message
-                // delegate is registered. No reload is needed because no page has
-                // been loaded before this point.
-                openBrowserSession()
-            },
-            { error ->
-                runOnUiThread {
-                    updateTranslationStage("内置翻译扩展安装失败：${error?.javaClass?.simpleName ?: "未知错误"}：${error?.localizedMessage ?: "无详细信息"}")
-                    Toast.makeText(this, "网页翻译组件加载失败：${error?.localizedMessage ?: "未知错误"}", Toast.LENGTH_LONG).show()
-                    // Keep ordinary browsing available even if translation setup fails.
-                    openBrowserSession()
-                }
-            }
-        )
-    }
-
-    private fun openBrowserSession() {
-        if (browserSessionOpened) return
-        browserSessionOpened = true
-        session.open((application as SentryApplication).geckoRuntime)
-        updateTranslationStage("翻译消息代理已注册，浏览器会话已启动")
-    }
-
-    private fun requestPageTranslation() {
-        val pageUrl = currentUrl
-        if (pageUrl.isNullOrBlank() ||
-            !(pageUrl.startsWith("https://", true) || pageUrl.startsWith("http://", true))) {
-            translateButton.visibility = View.GONE
-            return
-        }
-        val port = translationPort
-        if (port == null || !translationBridgeReady) {
-            translationRequestPending = true
-            updateTranslationStage("用户点击翻译，正在等待网页脚本建立连接")
-            translationConnectionHandler.removeCallbacks(translationConnectionTimeout)
-            translationConnectionHandler.postDelayed(translationConnectionTimeout, 10000)
-            Toast.makeText(this, "正在连接网页翻译…", Toast.LENGTH_SHORT).show()
-            return
-        }
-        if (pageTranslationInProgress) {
-            Toast.makeText(this, "正在翻译当前网页，请稍候。", Toast.LENGTH_SHORT).show()
-            return
-        }
-        pageTranslationInProgress = true
-        updateTranslationStage("连接已建立，已发送网页翻译请求")
-        translationRequestPending = false
-        runCatching { port.postMessage(JSONObject().put("type", "translatePage")) }
-            .onFailure {
-                pageTranslationInProgress = false
-                translationRequestPending = true
-                translationPort = null
-                translationBridgeReady = false
-                Toast.makeText(this, "网页翻译连接中断，请刷新网页后重试。", Toast.LENGTH_LONG).show()
-            }
-    }
-
-    private fun translatePageTextNodes(port: WebExtension.Port, sourceTexts: List<String>) {
-        if (!pageTranslationInProgress) return
-        val texts = ArrayList<String>()
-        var totalCharacters = 0
-        for (value in sourceTexts) {
-            val text = value.trim()
-            if (text.length < 2 || text.length > 800) continue
-            if (texts.size >= 100 || totalCharacters + text.length > 10000) break
-            texts.add(text)
-            totalCharacters += text.length
-        }
-        if (texts.isEmpty()) {
-            updateTranslationStage("网页脚本已响应，但没有提取到正文文本")
-            pageTranslationInProgress = false
-            showTranslationDiagnostic("网页脚本已响应，但未提取到可翻译文本；可能是页面正文为空、文本被过滤、页面使用受限框架或内容尚未加载。")
-            return
-        }
-
-        lastTranslationTexts = texts.toList()
-        lastTranslationLocations = emptyList()
-        updateTranslationStage("已收到网页正文（${texts.size} 段，${texts.sumOf { it.length }} 字符），开始识别语言")
-        val identifier = LanguageIdentification.getClient()
-        identifier.identifyLanguage(texts.take(12).joinToString(" "))
-            .addOnSuccessListener { sourceCode ->
-                val sourceLanguage = TranslateLanguage.fromLanguageTag(sourceCode)
-                if (sourceCode == "und" || sourceLanguage == null ||
-                    !TranslateLanguage.getAllLanguages().contains(sourceLanguage)) {
-                    identifier.close()
-                    pageTranslationInProgress = false
-                    showTranslationDiagnostic("无法识别网页主要语言（识别结果：$sourceCode）；可能是文本过短、混合语言或文本内容不足。")
-                    return@addOnSuccessListener
-                }
-                if (sourceLanguage == TranslateLanguage.CHINESE) {
-                    identifier.close()
-                    pageTranslationInProgress = false
-                    Toast.makeText(this, "当前网页已经是中文，无需翻译。", Toast.LENGTH_SHORT).show()
-                    return@addOnSuccessListener
-                }
-                identifier.close()
-                val options = TranslatorOptions.Builder()
-                    .setSourceLanguage(sourceLanguage)
-                    .setTargetLanguage(TranslateLanguage.CHINESE)
-                    .build()
-                updateTranslationStage("语言识别成功，准备下载或加载本地翻译模型")
-                val translator = Translation.getClient(options)
-                val conditions = DownloadConditions.Builder().requireWifi().build()
-                Toast.makeText(this, "正在准备本地翻译模型…", Toast.LENGTH_SHORT).show()
-                translator.downloadModelIfNeeded(conditions)
-                    .addOnSuccessListener {
-                        updateTranslationStage("本地翻译模型已就绪，正在逐段翻译")
-                        val translated = ArrayList<String>(texts.size)
-                        fun translateNext(index: Int) {
-                            if (index >= texts.size) {
-                                runCatching {
-                                    port.postMessage(
-                                        JSONObject()
-                                            .put("type", "translated")
-                                            .put("translations", JSONArray(translated))
-                                    )
-                                }
-                                translator.close()
-                                pageTranslationInProgress = false
-                                Toast.makeText(this, "网页翻译完成。", Toast.LENGTH_SHORT).show()
-                                return
-                            }
-                            translator.translate(texts[index])
-                                .addOnSuccessListener { result ->
-                                    translated.add(result)
-                                    translateNext(index + 1)
-                                }
-                                .addOnFailureListener {
-                                    translator.close()
-                                    pageTranslationInProgress = false
-                                    runCatching { port.postMessage(JSONObject().put("type", "translationError")) }
-                                    showTranslationDiagnostic("第 ${index + 1}/${texts.size} 段翻译失败。", failedText = texts[index], error = it)
-                                }
-                        }
-                        translateNext(0)
-                    }
-                    .addOnFailureListener {
-                        translator.close()
-                        pageTranslationInProgress = false
-                        showTranslationDiagnostic("本地翻译模型下载或加载失败；当前下载策略要求 Wi-Fi。", error = it)
-                    }
-            }
-            .addOnFailureListener {
-                identifier.close()
-                pageTranslationInProgress = false
-                showTranslationDiagnostic("语言识别服务执行失败。", error = it)
-            }
-    }
-
     private fun showHistory() {
         historyExecutor.execute {
             val entries = runCatching { historyDatabase.getRecentHistory(100) }.getOrDefault(emptyList())
@@ -935,17 +818,18 @@ class MainActivity : Activity() {
         homePanel.visibility = View.GONE
         browserView.visibility = View.VISIBLE
         currentUrl = uri
-        session.loadUri(uri)
+        val tab=activeTab ?: createTab(true)
+        tab.url=uri
+        tab.session.loadUri(uri)
     }
 
     private fun goHome() {
         showHomePanel()
-        session.loadUri("about:blank")
+        activeTab?.session?.loadUri("about:blank")
     }
 
     private fun showHomePanel() {
         currentUrl = null
-        translateButton.visibility = View.GONE
         suppressSuggestions = true
         addressBar.setText("")
         suppressSuggestions = false
@@ -964,14 +848,13 @@ class MainActivity : Activity() {
     @Suppress("DEPRECATION")
     override fun onBackPressed() {
         if (canGoBack) {
-            session.goBack()
+            activeTab?.session?.goBack()
         } else {
             super.onBackPressed()
         }
     }
 
     override fun onDestroy() {
-        translationConnectionHandler.removeCallbacksAndMessages(null)
         suggestionHandler.removeCallbacksAndMessages(null)
         suggestionRequestId += 1
         suggestionExecutor.shutdownNow()
@@ -979,10 +862,9 @@ class MainActivity : Activity() {
             historyExecutor.execute { historyDatabase.close() }
             historyExecutor.shutdown()
         }
-        if (::session.isInitialized) {
-            browserView.releaseSession()
-            session.close()
-        }
+        if (activeTab != null) browserView.releaseSession()
+        tabs.forEach { it.session.close() }
+        tabs.clear()
         super.onDestroy()
     }
 }
