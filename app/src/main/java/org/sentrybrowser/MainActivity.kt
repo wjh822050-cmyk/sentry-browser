@@ -212,7 +212,7 @@ class MainActivity : Activity() {
                     GradientDrawable().apply {
                         setColor(Color.rgb(226, 233, 243))
                         cornerRadius = dp(4).toFloat()
-                    }.also { it.setBounds(0, 0, it.intrinsicWidth, it.intrinsicHeight) },
+                    },
                     ClipDrawable(
                         GradientDrawable(
                             GradientDrawable.Orientation.LEFT_RIGHT,
