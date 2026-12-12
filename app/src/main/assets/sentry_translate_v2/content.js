@@ -43,6 +43,7 @@ function scheduleReconnect() {
   reconnectTimer = setTimeout(() => {
     reconnectTimer = null;
     connectNativePort();
+showNotice("翻译脚本已启动，正在连接浏览器原生端…");
   }, 1000);
 }
 
@@ -51,7 +52,8 @@ function connectNativePort() {
   let port;
   try {
     port = browser.runtime.connectNative("sentry-browser");
-  } catch (_) {
+  } catch (error) {
+    showNotice("原生翻译连接创建失败：" + String(error));
     scheduleReconnect();
     return;
   }
@@ -63,6 +65,7 @@ function connectNativePort() {
       // A port can be created before GeckoView has attached its native
       // MessageDelegate. Force a clean reconnect rather than keeping a
       // half-open port forever.
+      showNotice("原生翻译端握手超时，正在重新连接…");
       try { port.disconnect(); } catch (_) {}
     }
   }, 5000);
@@ -72,6 +75,8 @@ function connectNativePort() {
     if (message.type === "nativeReady") {
       nativeReady = true;
       clearTimeout(handshakeTimer);
+      port.postMessage({ type: "contentReady" });
+      showNotice("翻译组件连接成功");
     } else if (message.type === "translatePage") {
       const texts = collectPageText();
       if (!texts.length) {
@@ -101,12 +106,14 @@ function connectNativePort() {
   port.onDisconnect.addListener(() => {
     clearTimeout(handshakeTimer);
     if (nativePort === port) nativePort = null;
+    showNotice("翻译原生连接已断开，正在重试…");
     scheduleReconnect();
   });
 
   try {
     port.postMessage({ type: "bridgeReady" });
-  } catch (_) {
+  } catch (error) {
+    showNotice("翻译握手发送失败：" + String(error));
     try { port.disconnect(); } catch (_) {}
     if (nativePort === port) nativePort = null;
     clearTimeout(handshakeTimer);
