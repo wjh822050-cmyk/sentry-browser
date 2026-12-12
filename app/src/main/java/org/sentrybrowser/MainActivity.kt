@@ -73,8 +73,16 @@ class MainActivity : Activity() {
     private var currentUrl: String? = null
     private var crashDialogShown = false
     private var translationPort: WebExtension.Port? = null
+    private var translationBridgeReady = false
     private var pageTranslationInProgress = false
     private var translationRequestPending = false
+    private val translationConnectionHandler = Handler(Looper.getMainLooper())
+    private val translationConnectionTimeout = Runnable {
+        if (translationRequestPending && !translationBridgeReady) {
+            translationRequestPending = false
+            Toast.makeText(this, "网页翻译连接失败。请刷新网页后重试。", Toast.LENGTH_LONG).show()
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
@@ -347,8 +355,10 @@ class MainActivity : Activity() {
                 // A navigation invalidates the previous document's translation
                 // port and any queued/in-flight request.
                 translationPort = null
+                translationBridgeReady = false
                 translationRequestPending = false
                 pageTranslationInProgress = false
+                translationConnectionHandler.removeCallbacks(translationConnectionTimeout)
                 if (url == "about:blank") {
                     showHomePanel()
                 } else {
@@ -636,34 +646,48 @@ class MainActivity : Activity() {
                             port.setDelegate(object : WebExtension.PortDelegate {
                                 override fun onPortMessage(message: Any, port: WebExtension.Port) {
                                     val payload = message as? JSONObject ?: return
-                                    if (payload.optString("type") != "pageText") return
-                                    val array = payload.optJSONArray("texts") ?: return
-                                    val texts = ArrayList<String>(array.length())
-                                    for (index in 0 until array.length()) {
-                                        val value = array.optString(index).trim()
-                                        if (value.isNotEmpty()) texts.add(value)
+                                    when (payload.optString("type")) {
+                                        "bridgeReady" -> runOnUiThread {
+                                            if (translationPort === port) {
+                                                translationBridgeReady = true
+                                                if (translationRequestPending) {
+                                                    translationConnectionHandler.removeCallbacks(translationConnectionTimeout)
+                                                    translationRequestPending = false
+                                                    pageTranslationInProgress = true
+                                                    runCatching { port.postMessage(JSONObject().put("type", "translatePage")) }
+                                                        .onFailure {
+                                                            translationBridgeReady = false
+                                                            translationPort = null
+                                                            pageTranslationInProgress = false
+                                                            Toast.makeText(this@MainActivity, "网页翻译连接中断，请刷新网页后重试。", Toast.LENGTH_LONG).show()
+                                                        }
+                                                }
+                                            }
+                                        }
+                                        "pageText" -> {
+                                            val array = payload.optJSONArray("texts") ?: return
+                                            val texts = ArrayList<String>(array.length())
+                                            for (index in 0 until array.length()) {
+                                                val value = array.optString(index).trim()
+                                                if (value.isNotEmpty()) texts.add(value)
+                                            }
+                                            runOnUiThread { translatePageTextNodes(port, texts) }
+                                        }
                                     }
-                                    runOnUiThread { translatePageTextNodes(port, texts) }
                                 }
 
                                 override fun onDisconnect(port: WebExtension.Port) {
                                     if (translationPort === port) {
                                         translationPort = null
+                                        translationBridgeReady = false
                                         pageTranslationInProgress = false
                                     }
                                 }
                             })
                             translationPort = port
-                            if (translationRequestPending) {
-                                translationRequestPending = false
-                                pageTranslationInProgress = true
-                                runCatching { port.postMessage(JSONObject().put("type", "translatePage")) }
-                                    .onFailure {
-                                        pageTranslationInProgress = false
-                                        translationRequestPending = true
-                                        translationPort = null
-                                    }
-                            }
+                            translationBridgeReady = false
+                            // Wait for the content script's bridgeReady handshake before
+                            // sending a request. This prevents a false "connected" state.
                         }
                     },
                     "sentry-browser"
@@ -685,9 +709,11 @@ class MainActivity : Activity() {
             return
         }
         val port = translationPort
-        if (port == null) {
+        if (port == null || !translationBridgeReady) {
             translationRequestPending = true
-            Toast.makeText(this, "正在连接网页翻译，请稍候…", Toast.LENGTH_SHORT).show()
+            translationConnectionHandler.removeCallbacks(translationConnectionTimeout)
+            translationConnectionHandler.postDelayed(translationConnectionTimeout, 10000)
+            Toast.makeText(this, "正在连接网页翻译…", Toast.LENGTH_SHORT).show()
             return
         }
         if (pageTranslationInProgress) {
@@ -701,7 +727,8 @@ class MainActivity : Activity() {
                 pageTranslationInProgress = false
                 translationRequestPending = true
                 translationPort = null
-                Toast.makeText(this, "正在重新连接网页翻译，请再点一次。", Toast.LENGTH_SHORT).show()
+                translationBridgeReady = false
+                Toast.makeText(this, "网页翻译连接中断，请刷新网页后重试。", Toast.LENGTH_LONG).show()
             }
     }
 
@@ -863,6 +890,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        translationConnectionHandler.removeCallbacksAndMessages(null)
         suggestionHandler.removeCallbacksAndMessages(null)
         suggestionRequestId += 1
         suggestionExecutor.shutdownNow()
