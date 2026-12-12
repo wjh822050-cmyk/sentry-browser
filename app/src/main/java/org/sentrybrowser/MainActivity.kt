@@ -73,6 +73,7 @@ class MainActivity : Activity() {
     private var currentUrl: String? = null
     private var crashDialogShown = false
     private var translationPort: WebExtension.Port? = null
+    private var browserSessionOpened = false
     private var translationStage = "扩展尚未安装或网页脚本尚未启动"
     private fun updateTranslationStage(stage: String) { translationStage = stage }
     private var translationBridgeReady = false
@@ -400,12 +401,13 @@ class MainActivity : Activity() {
             }
         })
 
-        session.open((application as SentryApplication).geckoRuntime)
+        // Attach the view first, but do not open the session until the built-in
+        // translation extension and its session-scoped native message delegate
+        // have both been registered. This prevents the first content script from
+        // racing ahead of the native messaging endpoint.
         browserView.setSession(session)
-        installPageTranslationExtension()
-
-        // Start on the browser's own home screen instead of forcing a demo website to open.
         showHomePanel()
+        installPageTranslationExtension()
     }
 
     private fun createHomePanel(): LinearLayout {
@@ -716,26 +718,27 @@ class MainActivity : Activity() {
                     "sentry-browser"
                 )
                 runOnUiThread { updateTranslationStage("扩展安装完成，消息代理已注册，等待网页脚本连接") }
-                // ensureBuiltIn may finish after a page has already loaded. In that
-                // case its content script was never injected into the current document.
-                // Reload once AFTER the session message delegate is registered so the
-                // newly installed content script can establish its native port.
-                runOnUiThread {
-                    val activeUrl = currentUrl
-                    if (!activeUrl.isNullOrBlank() &&
-                        (activeUrl.startsWith("https://", true) || activeUrl.startsWith("http://", true))) {
-                        translationPort = null
-                        translationBridgeReady = false
-                        session.reload(GeckoSession.LOAD_FLAGS_NONE)
-                    }
-                }
+                // Open the session only after the extension's native message
+                // delegate is registered. No reload is needed because no page has
+                // been loaded before this point.
+                openBrowserSession()
             },
             { error ->
                 runOnUiThread {
+                    updateTranslationStage("内置翻译扩展安装失败：${error?.javaClass?.simpleName ?: "未知错误"}：${error?.localizedMessage ?: "无详细信息"}")
                     Toast.makeText(this, "网页翻译组件加载失败：${error?.localizedMessage ?: "未知错误"}", Toast.LENGTH_LONG).show()
+                    // Keep ordinary browsing available even if translation setup fails.
+                    openBrowserSession()
                 }
             }
         )
+    }
+
+    private fun openBrowserSession() {
+        if (browserSessionOpened) return
+        browserSessionOpened = true
+        session.open((application as SentryApplication).geckoRuntime)
+        updateTranslationStage("翻译消息代理已注册，浏览器会话已启动")
     }
 
     private fun requestPageTranslation() {
