@@ -86,14 +86,14 @@ class MainActivity : Activity() {
 
     private fun showTranslationDiagnostic(reason: String, failedText: String? = null, error: Throwable? = null) {
         updateTranslationStage("翻译失败：$reason")
-        val history = synchronized(translationEvents) { translationEvents.joinToString("\\n") }
-        val failed = failedText?.takeIf { it.isNotBlank() }?.let { "\\n\\n失败文本：\\n$it" }.orEmpty()
-        val errorDetail = error?.let { "\\n\\n异常：${it.javaClass.simpleName}: ${it.localizedMessage ?: "无详细错误信息"}" }.orEmpty()
+        val history = synchronized(translationEvents) { translationEvents.joinToString("\n") }
+        val failed = failedText?.takeIf { it.isNotBlank() }?.let { "\n\n失败文本：\n$it" }.orEmpty()
+        val errorDetail = error?.let { "\n\n异常：${it.javaClass.simpleName}: ${it.localizedMessage ?: "无详细错误信息"}" }.orEmpty()
         val allTexts = if (lastTranslationTexts.isEmpty()) "未取得网页正文文本" else lastTranslationTexts.mapIndexed { i, value ->
             val location = lastTranslationLocations.getOrNull(i)?.let { " [$it]" }.orEmpty()
             "${i + 1}.$location $value"
-        }.joinToString("\\n")
-        val report = "哨兵浏览器网页翻译诊断\\n版本：0.4.6\\n网页：${currentUrl ?: "未知"}\\n当前阶段：$translationStage\\n失败原因：$reason$errorDetail$failed\\n\\n本次提取的网页文本（${lastTranslationTexts.size} 段）：\\n$allTexts\\n\\n通信与处理事件：\\n$history"
+        }.joinToString("\n")
+        val report = "哨兵浏览器网页翻译诊断\n版本：0.4.6\n网页：${currentUrl ?: "未知"}\n当前阶段：$translationStage\n失败原因：$reason$errorDetail$failed\n\n本次提取的网页文本（${lastTranslationTexts.size} 段）：\n$allTexts\n\n通信与处理事件：\n$history"
         runOnUiThread {
             if (isFinishing || isDestroyed) return@runOnUiThread
             AlertDialog.Builder(this).setTitle("网页翻译诊断").setMessage(report)
@@ -113,7 +113,6 @@ class MainActivity : Activity() {
         if (translationRequestPending && !translationBridgeReady) {
             translationRequestPending = false
             updateTranslationStage("等待网页脚本连接超时")
-            val host = runCatching { android.net.Uri.parse(currentUrl).host }.getOrNull() ?: "未知"
             showTranslationDiagnostic("等待网页脚本连接超时；请检查扩展脚本是否启动、后台端口是否建立、nativeReady/bridgeReady 是否完成。")
         }
     }
