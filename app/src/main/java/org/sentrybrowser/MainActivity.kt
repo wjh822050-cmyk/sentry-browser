@@ -38,6 +38,7 @@ import org.mozilla.geckoview.WebExtension
 import android.os.Handler
 import android.os.Looper
 import org.json.JSONArray
+import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
@@ -607,6 +608,12 @@ class MainActivity : Activity() {
         val controller = (application as SentryApplication).geckoRuntime.webExtensionController
         controller.installBuiltIn("resource://android/assets/sentry_translate/").accept(
             { extension ->
+                if (extension == null) {
+                    runOnUiThread {
+                        Toast.makeText(this, "网页翻译组件安装失败，请重启应用后重试。", Toast.LENGTH_LONG).show()
+                    }
+                    return@accept
+                }
                 session.webExtensionController.setMessageDelegate(
                     extension,
                     object : WebExtension.MessageDelegate {
@@ -636,7 +643,7 @@ class MainActivity : Activity() {
             },
             { error ->
                 runOnUiThread {
-                    Toast.makeText(this, "网页翻译组件加载失败：${error.localizedMessage ?: "未知错误"}", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this, "网页翻译组件加载失败：${error?.localizedMessage ?: "未知错误"}", Toast.LENGTH_LONG).show()
                 }
             }
         )
