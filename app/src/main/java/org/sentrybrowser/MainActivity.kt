@@ -817,7 +817,9 @@ class MainActivity : Activity() {
             val identifier = LanguageIdentification.getClient()
             identifier.identifyLanguage(textToTranslate)
                 .addOnSuccessListener { sourceCode ->
-                    if (sourceCode == "und" || !TranslateLanguage.getAllLanguages().contains(sourceCode)) {
+                    val translateSource = TranslateLanguage.fromLanguageTag(sourceCode)
+                    if (sourceCode == "und" || translateSource == null ||
+                        !TranslateLanguage.getAllLanguages().contains(translateSource)) {
                         status.text = "无法识别或暂不支持该语言，请检查原文。"
                         output.text = "暂时无法翻译"
                         translateAction.isEnabled = true
@@ -825,7 +827,7 @@ class MainActivity : Activity() {
                         identifier.close()
                         return@addOnSuccessListener
                     }
-                    if (sourceCode == TranslateLanguage.CHINESE) {
+                    if (translateSource == TranslateLanguage.CHINESE) {
                         output.text = "检测到原文已经是中文。"
                         status.text = "无需翻译"
                         translateAction.isEnabled = true
@@ -833,11 +835,10 @@ class MainActivity : Activity() {
                         identifier.close()
                         return@addOnSuccessListener
                     }
-                    sourceLanguage.text = TranslateLanguage.fromLanguageTag(sourceCode)
-                        ?.let { Locale(it).getDisplayLanguage(Locale.CHINESE) } ?: "已识别语言"
+                    sourceLanguage.text = Locale(sourceCode).getDisplayLanguage(Locale.CHINESE)
                     status.text = "正在准备本地语言模型…"
                     val options = TranslatorOptions.Builder()
-                        .setSourceLanguage(sourceCode)
+                        .setSourceLanguage(translateSource)
                         .setTargetLanguage(TranslateLanguage.CHINESE)
                         .build()
                     val translator = Translation.getClient(options)
