@@ -107,7 +107,7 @@ class SentryApplication : Application() {
 
     private fun currentProcessName(): String {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            return getProcessName()
+            return Application.getProcessName()
         }
         val manager = getSystemService(ActivityManager::class.java)
         return manager.runningAppProcesses
