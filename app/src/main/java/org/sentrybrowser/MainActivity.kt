@@ -373,7 +373,7 @@ class MainActivity : Activity() {
                             }
                         }
                         builder.setNegativeButton("取消") { _, _ ->
-                            if (!result.isComplete) result.complete(prompt.dismiss())
+                            if (!prompt.isComplete) result.complete(prompt.dismiss())
                         }
                     }
                     GeckoSession.PromptDelegate.ChoicePrompt.Type.SINGLE -> {
@@ -390,7 +390,7 @@ class MainActivity : Activity() {
                             }
                         }
                         builder.setNegativeButton("取消") { _, _ ->
-                            if (!result.isComplete) result.complete(prompt.dismiss())
+                            if (!prompt.isComplete) result.complete(prompt.dismiss())
                         }
                     }
                     GeckoSession.PromptDelegate.ChoicePrompt.Type.MULTIPLE -> {
@@ -412,7 +412,7 @@ class MainActivity : Activity() {
                             result.complete(prompt.confirm(selected))
                         }
                         builder.setNegativeButton("取消") { _, _ ->
-                            if (!result.isComplete) result.complete(prompt.dismiss())
+                            if (!prompt.isComplete) result.complete(prompt.dismiss())
                         }
                     }
                     else -> {
@@ -423,7 +423,7 @@ class MainActivity : Activity() {
 
                 val dialog = builder.create()
                 dialog.setOnCancelListener {
-                    if (!result.isComplete) result.complete(prompt.dismiss())
+                    if (!prompt.isComplete) result.complete(prompt.dismiss())
                 }
                 dialog.show()
                 return result
