@@ -17,6 +17,13 @@ android {
         targetSdk = 35
         versionCode = 1
         versionName = "0.1.0"
+
+        // This APK is built for the user's ARM64 Android phone. Excluding
+        // emulator-only x86 and unused 32-bit native payloads keeps downloads
+        // and installed storage substantially smaller.
+        ndk {
+            abiFilters += setOf("arm64-v8a")
+        }
     }
 
     compileOptions {
