@@ -48,14 +48,14 @@ class BrowserHistoryDatabase(context: Context) :
         return writableDatabase.insert(TABLE_HISTORY, null, values)
     }
 
-    fun updateTitle(id: Long, title: String) {
-        if (id <= 0L || title.isBlank()) return
+    fun updateTitleForUrl(url: String, title: String) {
+        if (url.isBlank() || title.isBlank()) return
         val values = ContentValues().apply { put(COLUMN_TITLE, title) }
         writableDatabase.update(
             TABLE_HISTORY,
             values,
-            "$COLUMN_ID = ?",
-            arrayOf(id.toString())
+            "$COLUMN_URL = ?",
+            arrayOf(url)
         )
     }
 
