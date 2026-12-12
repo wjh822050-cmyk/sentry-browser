@@ -34,6 +34,7 @@ import org.mozilla.geckoview.AllowOrDeny
 import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.GeckoView
+import org.mozilla.geckoview.WebExtension
 import android.os.Handler
 import android.os.Looper
 import org.json.JSONArray
@@ -69,6 +70,8 @@ class MainActivity : Activity() {
     private var canGoForward = false
     private var currentUrl: String? = null
     private var crashDialogShown = false
+    private var translationPort: WebExtension.Port? = null
+    private var pageTranslationInProgress = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
@@ -93,8 +96,8 @@ class MainActivity : Activity() {
         val homeButton = createToolbarButton("主页", "主页")
         val reloadButton = createToolbarButton("刷新", "刷新")
         val historyButton = createToolbarButton("历史", "浏览历史记录")
-        val translateButton = createToolbarButton("翻译", "本地离线文本翻译")
-        translateButton.setOnClickListener { showLocalTranslation() }
+        val translateButton = createToolbarButton("翻译网页", "将当前网页内容翻译为简体中文")
+        translateButton.setOnClickListener { requestPageTranslation() }
 
         backButton.isEnabled = false
         forwardButton.isEnabled = false
@@ -365,6 +368,7 @@ class MainActivity : Activity() {
 
         session.open((application as SentryApplication).geckoRuntime)
         browserView.setSession(session)
+        installPageTranslationExtension()
 
         // Start on the browser's own home screen instead of forcing a demo website to open.
         showHomePanel()
@@ -599,295 +603,147 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun showLocalTranslation() {
-        val page = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(18), dp(14), dp(18), dp(18))
-            setBackgroundColor(Color.rgb(245, 248, 252))
-        }
-
-        fun sectionLabel(value: String): TextView = TextView(this).apply {
-            text = value
-            textSize = 12f
-            setTextColor(Color.rgb(104, 120, 142))
-            setPadding(0, dp(4), 0, dp(8))
-        }
-
-        fun panel(): LinearLayout = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(15), dp(12), dp(15), dp(12))
-            background = GradientDrawable().apply {
-                setColor(Color.WHITE)
-                cornerRadius = dp(16).toFloat()
-                setStroke(dp(1), Color.rgb(226, 232, 241))
-            }
-        }
-
-        val intro = TextView(this).apply {
-            text = "无需把文本发送到翻译网站。模型下载后，翻译过程在设备本机完成。"
-            textSize = 13f
-            setTextColor(Color.rgb(83, 101, 125))
-            setPadding(dp(2), 0, dp(2), dp(14))
-        }
-        page.addView(intro)
-
-        page.addView(sectionLabel("原文"))
-        val inputPanel = panel()
-        val sourceInput = EditText(this).apply {
-            hint = "粘贴或输入需要翻译的内容…"
-            minLines = 5
-            maxLines = 8
-            gravity = Gravity.TOP or Gravity.START
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
-            textSize = 16f
-            setTextColor(Color.rgb(35, 49, 68))
-            setHintTextColor(Color.rgb(157, 169, 185))
-            background = ColorDrawable(Color.TRANSPARENT)
-            setPadding(0, dp(4), 0, dp(4))
-        }
-        val inputTools = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        val count = TextView(this).apply {
-            text = "0 / 5000"
-            textSize = 11f
-            setTextColor(Color.rgb(135, 148, 166))
-        }
-        val pasteButton = TextView(this).apply {
-            text = "粘贴"
-            textSize = 12f
-            gravity = Gravity.CENTER
-            setTextColor(Color.rgb(40, 83, 132))
-            setPadding(dp(12), dp(7), dp(12), dp(7))
-            background = GradientDrawable().apply {
-                setColor(Color.rgb(238, 244, 251))
-                cornerRadius = dp(10).toFloat()
-            }
-            setOnClickListener {
-                val clipboard = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                val copied = if (clipboard.hasPrimaryClip()) {
-                    clipboard.primaryClip?.getItemAt(0)?.coerceToText(this@MainActivity)?.toString().orEmpty()
-                } else ""
-                if (copied.isNotBlank()) sourceInput.setText(copied)
-            }
-        }
-        inputTools.addView(count, LinearLayout.LayoutParams(0, dp(34), 1f))
-        inputTools.addView(pasteButton)
-        inputPanel.addView(sourceInput)
-        inputPanel.addView(inputTools)
-        page.addView(inputPanel)
-        sourceInput.addTextChangedListener(object : TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, start: Int, countBefore: Int, after: Int) = Unit
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, countAfter: Int) {
-                count.text = "${s?.length ?: 0} / 5000"
-            }
-            override fun afterTextChanged(s: Editable?) = Unit
-        })
-
-        val languageRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            setPadding(0, dp(14), 0, dp(14))
-        }
-        val sourceLanguage = TextView(this).apply {
-            text = "自动识别"
-            textSize = 13f
-            gravity = Gravity.CENTER
-            setTextColor(Color.rgb(57, 75, 99))
-            background = GradientDrawable().apply {
-                setColor(Color.WHITE)
-                cornerRadius = dp(10).toFloat()
-                setStroke(dp(1), Color.rgb(226, 232, 241))
-            }
-            setPadding(dp(12), dp(9), dp(12), dp(9))
-        }
-        val direction = TextView(this).apply {
-            text = "  →  "
-            textSize = 17f
-            setTextColor(Color.rgb(91, 124, 163))
-        }
-        val targetLanguage = TextView(this).apply {
-            text = "简体中文"
-            textSize = 13f
-            gravity = Gravity.CENTER
-            setTextColor(Color.rgb(34, 75, 119))
-            background = GradientDrawable().apply {
-                setColor(Color.rgb(232, 241, 251))
-                cornerRadius = dp(10).toFloat()
-            }
-            setPadding(dp(12), dp(9), dp(12), dp(9))
-        }
-        languageRow.addView(sourceLanguage)
-        languageRow.addView(direction)
-        languageRow.addView(targetLanguage)
-        page.addView(languageRow)
-
-        val status = TextView(this).apply {
-            text = "首次翻译某种语言时，需要下载对应的本地模型；之后可在本机翻译。"
-            textSize = 12f
-            setTextColor(Color.rgb(112, 128, 149))
-            setPadding(dp(2), 0, dp(2), dp(10))
-        }
-        page.addView(status)
-
-        val translateAction = Button(this).apply {
-            text = "开始翻译"
-            isAllCaps = false
-            textSize = 15f
-            setTextColor(Color.WHITE)
-            background = GradientDrawable(
-                GradientDrawable.Orientation.LEFT_RIGHT,
-                intArrayOf(Color.rgb(35, 72, 116), Color.rgb(55, 105, 157))
-            ).apply { cornerRadius = dp(13).toFloat() }
-            elevation = dp(2).toFloat()
-        }
-        page.addView(translateAction, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, dp(50)
-        ))
-
-        val outputHeader = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(18), 0, dp(8))
-        }
-        val resultLabel = TextView(this).apply {
-            text = "翻译结果"
-            textSize = 13f
-            setTextColor(Color.rgb(72, 89, 111))
-        }
-        val copyButton = TextView(this).apply {
-            text = "复制结果"
-            textSize = 12f
-            gravity = Gravity.CENTER
-            setTextColor(Color.rgb(40, 83, 132))
-            setPadding(dp(10), dp(6), dp(10), dp(6))
-            background = GradientDrawable().apply {
-                setColor(Color.rgb(238, 244, 251))
-                cornerRadius = dp(9).toFloat()
-            }
-        }
-        outputHeader.addView(resultLabel, LinearLayout.LayoutParams(0, dp(32), 1f))
-        outputHeader.addView(copyButton)
-        page.addView(outputHeader)
-
-        val outputPanel = panel()
-        val output = TextView(this).apply {
-            text = "译文将在这里显示"
-            textSize = 15f
-            setTextColor(Color.rgb(35, 49, 68))
-            setPadding(0, dp(4), 0, dp(8))
-            setTextIsSelectable(true)
-            minHeight = dp(76)
-        }
-        outputPanel.addView(output)
-        page.addView(outputPanel)
-        copyButton.setOnClickListener {
-            val result = output.text.toString()
-            if (result.isNotBlank() && result != "译文将在这里显示") {
-                val clipboard = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                clipboard.setPrimaryClip(android.content.ClipData.newPlainText("翻译结果", result))
-                Toast.makeText(this, "译文已复制", Toast.LENGTH_SHORT).show()
-            }
-        }
-
-        val scroll = android.widget.ScrollView(this).apply {
-            isFillViewport = true
-            addView(page)
-        }
-        val dialog = AlertDialog.Builder(this)
-            .setView(scroll)
-            .setNegativeButton("关闭", null)
-            .create()
-
-        translateAction.setOnClickListener {
-            val textToTranslate = sourceInput.text.toString().trim()
-            if (textToTranslate.isBlank()) {
-                sourceInput.error = "请先输入或粘贴文字"
-                return@setOnClickListener
-            }
-            if (textToTranslate.length > 5000) {
-                sourceInput.error = "单次最多翻译 5000 个字符"
-                return@setOnClickListener
-            }
-            translateAction.isEnabled = false
-            translateAction.text = "正在翻译…"
-            status.text = "正在识别原文语言…"
-            output.text = "请稍候…"
-            val identifier = LanguageIdentification.getClient()
-            identifier.identifyLanguage(textToTranslate)
-                .addOnSuccessListener { sourceCode ->
-                    val translateSource = TranslateLanguage.fromLanguageTag(sourceCode)
-                    if (sourceCode == "und" || translateSource == null ||
-                        !TranslateLanguage.getAllLanguages().contains(translateSource)) {
-                        status.text = "无法识别或暂不支持该语言，请检查原文。"
-                        output.text = "暂时无法翻译"
-                        translateAction.isEnabled = true
-                        translateAction.text = "重新翻译"
-                        identifier.close()
-                        return@addOnSuccessListener
-                    }
-                    if (translateSource == TranslateLanguage.CHINESE) {
-                        output.text = "检测到原文已经是中文。"
-                        status.text = "无需翻译"
-                        translateAction.isEnabled = true
-                        translateAction.text = "开始翻译"
-                        identifier.close()
-                        return@addOnSuccessListener
-                    }
-                    sourceLanguage.text = Locale(sourceCode).getDisplayLanguage(Locale.CHINESE)
-                    status.text = "正在准备本地语言模型…"
-                    val options = TranslatorOptions.Builder()
-                        .setSourceLanguage(translateSource)
-                        .setTargetLanguage(TranslateLanguage.CHINESE)
-                        .build()
-                    val translator = Translation.getClient(options)
-                    val conditions = DownloadConditions.Builder().requireWifi().build()
-                    translator.downloadModelIfNeeded(conditions)
-                        .addOnSuccessListener {
-                            status.text = "正在设备本机翻译…"
-                            translator.translate(textToTranslate)
-                                .addOnSuccessListener { translated ->
-                                    output.text = translated
-                                    status.text = "翻译完成 · 结果由本机生成"
-                                    translateAction.isEnabled = true
-                                    translateAction.text = "重新翻译"
-                                    translator.close()
-                                    identifier.close()
+    private fun installPageTranslationExtension() {
+        val controller = (application as SentryApplication).geckoRuntime.webExtensionController
+        controller.installBuiltIn("resource://android/assets/sentry_translate/").accept(
+            { extension ->
+                session.webExtensionController.setMessageDelegate(
+                    extension,
+                    object : WebExtension.MessageDelegate {
+                        override fun onConnect(port: WebExtension.Port) {
+                            translationPort = port
+                            port.setDelegate(object : WebExtension.PortDelegate {
+                                override fun onPortMessage(message: Any, port: WebExtension.Port) {
+                                    val payload = message as? JSONObject ?: return
+                                    if (payload.optString("type") != "pageText") return
+                                    val array = payload.optJSONArray("texts") ?: return
+                                    val texts = ArrayList<String>(array.length())
+                                    for (index in 0 until array.length()) {
+                                        val value = array.optString(index).trim()
+                                        if (value.isNotEmpty()) texts.add(value)
+                                    }
+                                    runOnUiThread { translatePageTextNodes(port, texts) }
                                 }
-                                .addOnFailureListener { error ->
-                                    status.text = "翻译失败：${error.localizedMessage ?: "未知错误"}"
-                                    output.text = "请稍后重试"
-                                    translateAction.isEnabled = true
-                                    translateAction.text = "重新翻译"
-                                    translator.close()
-                                    identifier.close()
-                                }
-                        }
-                        .addOnFailureListener { error ->
-                            status.text = "本地模型下载失败，请连接 Wi-Fi 后重试。"
-                            output.text = "模型尚未准备好"
-                            translateAction.isEnabled = true
-                            translateAction.text = "重新翻译"
-                            translator.close()
-                            identifier.close()
-                        }
-                }
-                .addOnFailureListener { error ->
-                    status.text = "语言识别失败：${error.localizedMessage ?: "未知错误"}"
-                    output.text = "请检查网络或稍后重试"
-                    translateAction.isEnabled = true
-                    translateAction.text = "重新翻译"
-                    identifier.close()
-                }
-        }
 
-        dialog.show()
-        dialog.window?.setBackgroundDrawable(ColorDrawable(Color.rgb(245, 248, 252)))
-        dialog.window?.setLayout(
-            android.view.WindowManager.LayoutParams.MATCH_PARENT,
-            android.view.WindowManager.LayoutParams.MATCH_PARENT
+                                override fun onDisconnect(port: WebExtension.Port) {
+                                    if (translationPort === port) translationPort = null
+                                }
+                            })
+                        }
+                    },
+                    "sentry-browser"
+                )
+            },
+            { error ->
+                runOnUiThread {
+                    Toast.makeText(this, "网页翻译组件加载失败：${error.localizedMessage ?: "未知错误"}", Toast.LENGTH_LONG).show()
+                }
+            }
         )
+    }
+
+    private fun requestPageTranslation() {
+        val port = translationPort
+        if (port == null) {
+            Toast.makeText(this, "网页还在准备中，请稍后或刷新页面再试。", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (pageTranslationInProgress) {
+            Toast.makeText(this, "正在翻译当前网页，请稍候。", Toast.LENGTH_SHORT).show()
+            return
+        }
+        pageTranslationInProgress = true
+        runCatching { port.postMessage(JSONObject().put("type", "translatePage")) }
+            .onFailure {
+                pageTranslationInProgress = false
+                Toast.makeText(this, "无法读取当前网页，请刷新后重试。", Toast.LENGTH_SHORT).show()
+            }
+    }
+
+    private fun translatePageTextNodes(port: WebExtension.Port, sourceTexts: List<String>) {
+        if (!pageTranslationInProgress) return
+        val texts = ArrayList<String>()
+        var totalCharacters = 0
+        for (value in sourceTexts) {
+            val text = value.trim()
+            if (text.length < 2 || text.length > 800) continue
+            if (texts.size >= 100 || totalCharacters + text.length > 10000) break
+            texts.add(text)
+            totalCharacters += text.length
+        }
+        if (texts.isEmpty()) {
+            pageTranslationInProgress = false
+            Toast.makeText(this, "当前网页没有找到可翻译的正文内容。", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        val identifier = LanguageIdentification.getClient()
+        identifier.identifyLanguage(texts.take(12).joinToString(" "))
+            .addOnSuccessListener { sourceCode ->
+                val sourceLanguage = TranslateLanguage.fromLanguageTag(sourceCode)
+                if (sourceCode == "und" || sourceLanguage == null ||
+                    !TranslateLanguage.getAllLanguages().contains(sourceLanguage)) {
+                    identifier.close()
+                    pageTranslationInProgress = false
+                    Toast.makeText(this, "暂时无法识别网页的主要语言。", Toast.LENGTH_LONG).show()
+                    return@addOnSuccessListener
+                }
+                if (sourceLanguage == TranslateLanguage.CHINESE) {
+                    identifier.close()
+                    pageTranslationInProgress = false
+                    Toast.makeText(this, "当前网页已经是中文，无需翻译。", Toast.LENGTH_SHORT).show()
+                    return@addOnSuccessListener
+                }
+                identifier.close()
+                val options = TranslatorOptions.Builder()
+                    .setSourceLanguage(sourceLanguage)
+                    .setTargetLanguage(TranslateLanguage.CHINESE)
+                    .build()
+                val translator = Translation.getClient(options)
+                val conditions = DownloadConditions.Builder().requireWifi().build()
+                Toast.makeText(this, "正在准备本地翻译模型…", Toast.LENGTH_SHORT).show()
+                translator.downloadModelIfNeeded(conditions)
+                    .addOnSuccessListener {
+                        val translated = ArrayList<String>(texts.size)
+                        fun translateNext(index: Int) {
+                            if (index >= texts.size) {
+                                runCatching {
+                                    port.postMessage(
+                                        JSONObject()
+                                            .put("type", "translated")
+                                            .put("translations", JSONArray(translated))
+                                    )
+                                }
+                                translator.close()
+                                pageTranslationInProgress = false
+                                Toast.makeText(this, "网页翻译完成。", Toast.LENGTH_SHORT).show()
+                                return
+                            }
+                            translator.translate(texts[index])
+                                .addOnSuccessListener { result ->
+                                    translated.add(result)
+                                    translateNext(index + 1)
+                                }
+                                .addOnFailureListener {
+                                    translator.close()
+                                    pageTranslationInProgress = false
+                                    runCatching { port.postMessage(JSONObject().put("type", "translationError")) }
+                                    Toast.makeText(this, "网页翻译中断，请稍后重试。", Toast.LENGTH_LONG).show()
+                                }
+                        }
+                        translateNext(0)
+                    }
+                    .addOnFailureListener {
+                        translator.close()
+                        pageTranslationInProgress = false
+                        Toast.makeText(this, "本地模型下载失败，请连接 Wi-Fi 后重试。", Toast.LENGTH_LONG).show()
+                    }
+            }
+            .addOnFailureListener {
+                identifier.close()
+                pageTranslationInProgress = false
+                Toast.makeText(this, "网页语言识别失败，请稍后重试。", Toast.LENGTH_LONG).show()
+            }
     }
 
     private fun showHistory() {
