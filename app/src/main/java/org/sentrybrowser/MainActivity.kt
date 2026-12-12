@@ -686,8 +686,13 @@ class MainActivity : Activity() {
                             })
                             translationPort = port
                             translationBridgeReady = false
-                            // Wait for the content script's bridgeReady handshake before
-                            // sending a request. This prevents a false "connected" state.
+                            // Confirm that the native delegate is attached. The content
+                            // script retries if this acknowledgement does not arrive.
+                            runCatching { port.postMessage(JSONObject().put("type", "nativeReady")) }
+                                .onFailure {
+                                    translationPort = null
+                                    translationBridgeReady = false
+                                }
                         }
                     },
                     "sentry-browser"
