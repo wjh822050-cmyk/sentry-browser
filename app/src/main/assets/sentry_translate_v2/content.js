@@ -24,6 +24,24 @@ function sendToNative(payload) {
   catch (error) { showNotice("翻译后台通信失败：" + String(error)); }
 }
 
+function describeNode(node) {
+  const parts = [];
+  let element = node.parentElement;
+  while (element && element !== document.body && parts.length < 6) {
+    let part = element.tagName.toLowerCase();
+    if (element.id) part += "#" + element.id;
+    else if (element.classList && element.classList.length) part += "." + [...element.classList].slice(0, 2).join(".");
+    const parent = element.parentElement;
+    if (parent) {
+      const sameTag = [...parent.children].filter(child => child.tagName === element.tagName);
+      if (sameTag.length > 1) part += `:nth-of-type(${sameTag.indexOf(element) + 1})`;
+    }
+    parts.unshift(part);
+    element = parent;
+  }
+  return "body > " + parts.join(" > ") + " > #text";
+}
+
 function collectPageText() {
   pageNodes = [];
   const texts = [];
@@ -40,7 +58,7 @@ function collectPageText() {
     if (pageNodes.length >= 100 || total + value.length > 10000) break;
     const leading = raw.match(/^\\s*/)?.[0] || "";
     const trailing = raw.match(/\\s*$/)?.[0] || "";
-    pageNodes.push({ node, leading, trailing });
+    pageNodes.push({ node, leading, trailing, location: describeNode(node) });
     texts.push(value);
     total += value.length;
   }
@@ -63,7 +81,7 @@ function handleNativeMessage(payload) {
       showNotice("当前网页没有找到可翻译的正文。");
       return;
     }
-    sendToNative({ type: "pageText", texts });
+    sendToNative({ type: "pageText", texts, locations: pageNodes.map(entry => entry.location) });
     showNotice("正在翻译网页内容…");
   } else if (payload.type === "translated" && Array.isArray(payload.translations)) {
     const count = Math.min(pageNodes.length, payload.translations.length);
@@ -77,6 +95,10 @@ function handleNativeMessage(payload) {
     pageNodes = [];
   } else if (payload.type === "translationError") {
     showNotice("网页翻译中断，请重试。");
+  } else if (payload.type === "bridgeHandshakeTimeout" || payload.type === "bridgeConnectError" || payload.type === "bridgeDisconnected") {
+    const reason = payload.type === "bridgeHandshakeTimeout" ? "原生消息握手超时" : payload.type === "bridgeConnectError" ? "连接 Android 原生端失败" : "原生消息端口断开";
+    sendToNative({ type: "bridgeDiagnostic", reason, detail: payload.error || "无附加错误信息", stage: payload.type });
+    showNotice(reason + (payload.error ? "：" + payload.error : ""));
   }
 }
 
