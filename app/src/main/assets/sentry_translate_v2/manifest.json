@@ -10,15 +10,25 @@
   },
   "permissions": [
     "geckoViewAddons",
-    "nativeMessaging",
-    "nativeMessagingFromContent"
+    "nativeMessaging"
   ],
   "content_scripts": [
     {
-      "matches": ["http://*/*", "https://*/*"],
-      "js": ["content.js"],
+      "matches": [
+        "http://*/*",
+        "https://*/*"
+      ],
+      "js": [
+        "content.js"
+      ],
       "run_at": "document_idle",
       "all_frames": false
     }
-  ]
+  ],
+  "background": {
+    "scripts": [
+      "background.js"
+    ],
+    "persistent": true
+  }
 }
