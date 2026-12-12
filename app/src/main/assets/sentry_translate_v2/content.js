@@ -66,6 +66,9 @@ function connectNativePort() {
         showNotice("网页翻译中断，请重试。");
       }
     });
+    // Confirm that both the content script and native delegate are alive.
+    // Native code will only send translation requests after receiving this.
+    port.postMessage({ type: "bridgeReady" });
     port.onDisconnect.addListener(() => {
       if (nativePort === port) nativePort = null;
       // GeckoView can finish installing the built-in extension after this
