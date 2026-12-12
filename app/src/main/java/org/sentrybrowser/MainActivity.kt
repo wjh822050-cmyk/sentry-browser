@@ -657,8 +657,9 @@ class MainActivity : Activity() {
                     return@accept
                 }
                 updateTranslationStage("内置扩展已安装，正在注册原生消息代理")
-                session.webExtensionController.setMessageDelegate(
-                    extension,
+                // Native messaging is owned by the extension background context.
+                // Content scripts communicate with that background script using runtime messages.
+                extension.setMessageDelegate(
                     object : WebExtension.MessageDelegate {
                         override fun onConnect(port: WebExtension.Port) {
                             runOnUiThread { updateTranslationStage("已触发原生 onConnect") }
@@ -723,7 +724,7 @@ class MainActivity : Activity() {
                     },
                     "sentry-browser"
                 )
-                runOnUiThread { updateTranslationStage("扩展安装完成，消息代理已注册，等待网页脚本连接") }
+                runOnUiThread { updateTranslationStage("扩展安装完成，后台原生消息代理已注册，等待网页脚本") }
                 // Open the session only after the extension's native message
                 // delegate is registered. No reload is needed because no page has
                 // been loaded before this point.
