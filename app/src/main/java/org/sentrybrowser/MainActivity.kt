@@ -26,7 +26,7 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import com.google.mlkit.nl.languageid.LanguageIdentification
-import com.google.mlkit.nl.translate.DownloadConditions
+import com.google.mlkit.common.model.DownloadConditions
 import com.google.mlkit.nl.translate.TranslateLanguage
 import com.google.mlkit.nl.translate.Translation
 import com.google.mlkit.nl.translate.TranslatorOptions
@@ -617,7 +617,7 @@ class MainActivity : Activity() {
             textSize = 15f
             setTextColor(Color.rgb(35, 49, 68))
             setPadding(0, dp(14), 0, dp(8))
-            textIsSelectable = true
+            setTextIsSelectable(true)
         }
         val status = TextView(this).apply {
             text = "自动识别原文语言，翻译为简体中文。首次使用某种语言需要下载约 30 MB 的本地模型。"
