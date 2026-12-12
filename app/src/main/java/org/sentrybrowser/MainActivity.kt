@@ -697,6 +697,19 @@ class MainActivity : Activity() {
                     },
                     "sentry-browser"
                 )
+                // ensureBuiltIn may finish after a page has already loaded. In that
+                // case its content script was never injected into the current document.
+                // Reload once AFTER the session message delegate is registered so the
+                // newly installed content script can establish its native port.
+                runOnUiThread {
+                    val activeUrl = currentUrl
+                    if (!activeUrl.isNullOrBlank() &&
+                        (activeUrl.startsWith("https://", true) || activeUrl.startsWith("http://", true))) {
+                        translationPort = null
+                        translationBridgeReady = false
+                        session.reload(GeckoSession.LOAD_FLAGS_NONE)
+                    }
+                }
             },
             { error ->
                 runOnUiThread {
