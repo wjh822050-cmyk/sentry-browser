@@ -9,6 +9,8 @@ import android.graphics.Path
 import android.graphics.LinearGradient
 import android.graphics.Shader
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.LayerDrawable
+import android.graphics.drawable.ClipDrawable
 import android.graphics.drawable.ColorDrawable
 import android.os.Bundle
 import android.text.Editable
@@ -204,6 +206,28 @@ class MainActivity : Activity() {
         progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 100
             progress = 0
+            isIndeterminate = false
+            progressDrawable = LayerDrawable(
+                arrayOf(
+                    GradientDrawable().apply {
+                        setColor(Color.rgb(226, 233, 243))
+                        cornerRadius = dp(4).toFloat()
+                    }.also { it.setBounds(0, 0, it.intrinsicWidth, it.intrinsicHeight) },
+                    ClipDrawable(
+                        GradientDrawable(
+                            GradientDrawable.Orientation.LEFT_RIGHT,
+                            intArrayOf(Color.rgb(40, 77, 120), Color.rgb(76, 130, 181))
+                        ).apply {
+                            cornerRadius = dp(4).toFloat()
+                        },
+                        Gravity.LEFT,
+                        ClipDrawable.HORIZONTAL
+                    )
+                )
+            ).apply {
+                setId(0, android.R.id.background)
+                setId(1, android.R.id.progress)
+            }
             visibility = View.GONE
         }
 
@@ -234,8 +258,11 @@ class MainActivity : Activity() {
             progressBar,
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                dp(3)
-            )
+                dp(5)
+            ).apply {
+                marginStart = dp(14)
+                marginEnd = dp(14)
+            }
         )
         root.addView(
             browserContainer,
