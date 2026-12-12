@@ -33,4 +33,5 @@ android {
 
 dependencies {
     implementation("org.mozilla.geckoview:geckoview:162.0.20261204170453")
+    implementation("androidx.core:core-splashscreen:1.2.0")
 }
