@@ -37,35 +37,45 @@ function collectPageText() {
   return texts;
 }
 
-try {
-  nativePort = browser.runtime.connectNative("sentry-browser");
-  nativePort.onMessage.addListener((message) => {
-    if (!message || typeof message !== "object") return;
-    if (message.type === "translatePage") {
-      const texts = collectPageText();
-      if (!texts.length) {
-        showNotice("当前网页没有找到可翻译的正文。");
-        return;
-      }
-      nativePort.postMessage({ type: "pageText", texts });
-      showNotice("正在翻译网页内容…");
-    } else if (message.type === "translated" && Array.isArray(message.translations)) {
-      const count = Math.min(pageNodes.length, message.translations.length);
-      for (let index = 0; index < count; index++) {
-        const entry = pageNodes[index];
-        if (entry && entry.node && entry.node.isConnected) {
-          entry.node.nodeValue = entry.leading + String(message.translations[index]) + entry.trailing;
+function connectNativePort() {
+  if (nativePort) return;
+  try {
+    const port = browser.runtime.connectNative("sentry-browser");
+    nativePort = port;
+    port.onMessage.addListener((message) => {
+      if (!message || typeof message !== "object") return;
+      if (message.type === "translatePage") {
+        const texts = collectPageText();
+        if (!texts.length) {
+          showNotice("当前网页没有找到可翻译的正文。");
+          return;
         }
+        port.postMessage({ type: "pageText", texts });
+        showNotice("正在翻译网页内容…");
+      } else if (message.type === "translated" && Array.isArray(message.translations)) {
+        const count = Math.min(pageNodes.length, message.translations.length);
+        for (let index = 0; index < count; index++) {
+          const entry = pageNodes[index];
+          if (entry && entry.node && entry.node.isConnected) {
+            entry.node.nodeValue = entry.leading + String(message.translations[index]) + entry.trailing;
+          }
+        }
+        showNotice("网页翻译完成");
+        pageNodes = [];
+      } else if (message.type === "translationError") {
+        showNotice("网页翻译中断，请重试。");
       }
-      showNotice("网页翻译完成");
-      pageNodes = [];
-    } else if (message.type === "translationError") {
-      showNotice("网页翻译中断，请重试。");
-    }
-  });
-  nativePort.onDisconnect.addListener(() => {
+    });
+    port.onDisconnect.addListener(() => {
+      if (nativePort === port) nativePort = null;
+      // GeckoView can finish installing the built-in extension after this
+      // content script starts. Retry until the native bridge is available.
+      setTimeout(connectNativePort, 1000);
+    });
+  } catch (_) {
     nativePort = null;
-  });
-} catch (_) {
-  // Native translation is unavailable until the built-in browser extension is ready.
+    setTimeout(connectNativePort, 1000);
+  }
 }
+
+connectNativePort();
