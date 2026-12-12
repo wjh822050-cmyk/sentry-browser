@@ -600,51 +600,206 @@ class MainActivity : Activity() {
     }
 
     private fun showLocalTranslation() {
-        val content = LinearLayout(this).apply {
+        val page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(12), dp(20), dp(4))
+            setPadding(dp(18), dp(14), dp(18), dp(18))
+            setBackgroundColor(Color.rgb(245, 248, 252))
         }
+
+        fun sectionLabel(value: String): TextView = TextView(this).apply {
+            text = value
+            textSize = 12f
+            setTextColor(Color.rgb(104, 120, 142))
+            setPadding(0, dp(4), 0, dp(8))
+        }
+
+        fun panel(): LinearLayout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(15), dp(12), dp(15), dp(12))
+            background = GradientDrawable().apply {
+                setColor(Color.WHITE)
+                cornerRadius = dp(16).toFloat()
+                setStroke(dp(1), Color.rgb(226, 232, 241))
+            }
+        }
+
+        val intro = TextView(this).apply {
+            text = "无需把文本发送到翻译网站。模型下载后，翻译过程在设备本机完成。"
+            textSize = 13f
+            setTextColor(Color.rgb(83, 101, 125))
+            setPadding(dp(2), 0, dp(2), dp(14))
+        }
+        page.addView(intro)
+
+        page.addView(sectionLabel("原文"))
+        val inputPanel = panel()
         val sourceInput = EditText(this).apply {
-            hint = "粘贴或输入需要翻译的文字"
-            minLines = 4
-            maxLines = 7
+            hint = "粘贴或输入需要翻译的内容…"
+            minLines = 5
+            maxLines = 8
             gravity = Gravity.TOP or Gravity.START
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
-            textSize = 15f
+            textSize = 16f
+            setTextColor(Color.rgb(35, 49, 68))
+            setHintTextColor(Color.rgb(157, 169, 185))
+            background = ColorDrawable(Color.TRANSPARENT)
+            setPadding(0, dp(4), 0, dp(4))
         }
+        val inputTools = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val count = TextView(this).apply {
+            text = "0 / 5000"
+            textSize = 11f
+            setTextColor(Color.rgb(135, 148, 166))
+        }
+        val pasteButton = TextView(this).apply {
+            text = "粘贴"
+            textSize = 12f
+            gravity = Gravity.CENTER
+            setTextColor(Color.rgb(40, 83, 132))
+            setPadding(dp(12), dp(7), dp(12), dp(7))
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(238, 244, 251))
+                cornerRadius = dp(10).toFloat()
+            }
+            setOnClickListener {
+                val clipboard = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                val copied = if (clipboard.hasPrimaryClip()) {
+                    clipboard.primaryClip?.getItemAt(0)?.coerceToText(this@MainActivity)?.toString().orEmpty()
+                } else ""
+                if (copied.isNotBlank()) sourceInput.setText(copied)
+            }
+        }
+        inputTools.addView(count, LinearLayout.LayoutParams(0, dp(34), 1f))
+        inputTools.addView(pasteButton)
+        inputPanel.addView(sourceInput)
+        inputPanel.addView(inputTools)
+        page.addView(inputPanel)
+        sourceInput.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, countBefore: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, countAfter: Int) {
+                count.text = "${s?.length ?: 0} / 5000"
+            }
+            override fun afterTextChanged(s: Editable?) = Unit
+        })
+
+        val languageRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(0, dp(14), 0, dp(14))
+        }
+        val sourceLanguage = TextView(this).apply {
+            text = "自动识别"
+            textSize = 13f
+            gravity = Gravity.CENTER
+            setTextColor(Color.rgb(57, 75, 99))
+            background = GradientDrawable().apply {
+                setColor(Color.WHITE)
+                cornerRadius = dp(10).toFloat()
+                setStroke(dp(1), Color.rgb(226, 232, 241))
+            }
+            setPadding(dp(12), dp(9), dp(12), dp(9))
+        }
+        val direction = TextView(this).apply {
+            text = "  →  "
+            textSize = 17f
+            setTextColor(Color.rgb(91, 124, 163))
+        }
+        val targetLanguage = TextView(this).apply {
+            text = "简体中文"
+            textSize = 13f
+            gravity = Gravity.CENTER
+            setTextColor(Color.rgb(34, 75, 119))
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(232, 241, 251))
+                cornerRadius = dp(10).toFloat()
+            }
+            setPadding(dp(12), dp(9), dp(12), dp(9))
+        }
+        languageRow.addView(sourceLanguage)
+        languageRow.addView(direction)
+        languageRow.addView(targetLanguage)
+        page.addView(languageRow)
+
+        val status = TextView(this).apply {
+            text = "首次翻译某种语言时，需要下载对应的本地模型；之后可在本机翻译。"
+            textSize = 12f
+            setTextColor(Color.rgb(112, 128, 149))
+            setPadding(dp(2), 0, dp(2), dp(10))
+        }
+        page.addView(status)
+
+        val translateAction = Button(this).apply {
+            text = "开始翻译"
+            isAllCaps = false
+            textSize = 15f
+            setTextColor(Color.WHITE)
+            background = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(Color.rgb(35, 72, 116), Color.rgb(55, 105, 157))
+            ).apply { cornerRadius = dp(13).toFloat() }
+            elevation = dp(2).toFloat()
+        }
+        page.addView(translateAction, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, dp(50)
+        ))
+
+        val outputHeader = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(18), 0, dp(8))
+        }
+        val resultLabel = TextView(this).apply {
+            text = "翻译结果"
+            textSize = 13f
+            setTextColor(Color.rgb(72, 89, 111))
+        }
+        val copyButton = TextView(this).apply {
+            text = "复制结果"
+            textSize = 12f
+            gravity = Gravity.CENTER
+            setTextColor(Color.rgb(40, 83, 132))
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(238, 244, 251))
+                cornerRadius = dp(9).toFloat()
+            }
+        }
+        outputHeader.addView(resultLabel, LinearLayout.LayoutParams(0, dp(32), 1f))
+        outputHeader.addView(copyButton)
+        page.addView(outputHeader)
+
+        val outputPanel = panel()
         val output = TextView(this).apply {
-            text = "翻译结果将显示在这里"
+            text = "译文将在这里显示"
             textSize = 15f
             setTextColor(Color.rgb(35, 49, 68))
-            setPadding(0, dp(14), 0, dp(8))
+            setPadding(0, dp(4), 0, dp(8))
             setTextIsSelectable(true)
+            minHeight = dp(76)
         }
-        val status = TextView(this).apply {
-            text = "自动识别原文语言，翻译为简体中文。首次使用某种语言需要下载约 30 MB 的本地模型。"
-            textSize = 12f
-            setTextColor(Color.rgb(105, 124, 148))
-            setPadding(0, dp(8), 0, dp(8))
+        outputPanel.addView(output)
+        page.addView(outputPanel)
+        copyButton.setOnClickListener {
+            val result = output.text.toString()
+            if (result.isNotBlank() && result != "译文将在这里显示") {
+                val clipboard = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                clipboard.setPrimaryClip(android.content.ClipData.newPlainText("翻译结果", result))
+                Toast.makeText(this, "译文已复制", Toast.LENGTH_SHORT).show()
+            }
         }
-        val translateAction = Button(this).apply {
-            text = "开始本地翻译"
-            isAllCaps = false
-        }
-        content.addView(sourceInput, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
-        ))
-        content.addView(status)
-        content.addView(translateAction)
-        content.addView(output)
-        val clipboard = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
-        if (clipboard.hasPrimaryClip()) {
-            val copied = clipboard.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString().orEmpty()
-            if (copied.isNotBlank()) sourceInput.setText(copied)
+
+        val scroll = android.widget.ScrollView(this).apply {
+            isFillViewport = true
+            addView(page)
         }
         val dialog = AlertDialog.Builder(this)
-            .setTitle("本地翻译")
-            .setView(content)
+            .setView(scroll)
             .setNegativeButton("关闭", null)
             .create()
+
         translateAction.setOnClickListener {
             val textToTranslate = sourceInput.text.toString().trim()
             if (textToTranslate.isBlank()) {
@@ -656,63 +811,82 @@ class MainActivity : Activity() {
                 return@setOnClickListener
             }
             translateAction.isEnabled = false
+            translateAction.text = "正在翻译…"
             status.text = "正在识别原文语言…"
-            output.text = ""
+            output.text = "请稍候…"
             val identifier = LanguageIdentification.getClient()
             identifier.identifyLanguage(textToTranslate)
-                .addOnSuccessListener { sourceLanguage ->
-                    if (sourceLanguage == "und" || !TranslateLanguage.getAllLanguages().contains(sourceLanguage)) {
-                        status.text = "暂不支持识别出的语言，请检查文字内容。"
+                .addOnSuccessListener { sourceCode ->
+                    if (sourceCode == "und" || !TranslateLanguage.getAllLanguages().contains(sourceCode)) {
+                        status.text = "无法识别或暂不支持该语言，请检查原文。"
+                        output.text = "暂时无法翻译"
                         translateAction.isEnabled = true
+                        translateAction.text = "重新翻译"
                         identifier.close()
                         return@addOnSuccessListener
                     }
-                    if (sourceLanguage == TranslateLanguage.CHINESE) {
-                        output.text = "原文已经是中文，无需翻译。"
-                        status.text = "语言识别完成"
+                    if (sourceCode == TranslateLanguage.CHINESE) {
+                        output.text = "检测到原文已经是中文。"
+                        status.text = "无需翻译"
                         translateAction.isEnabled = true
+                        translateAction.text = "开始翻译"
                         identifier.close()
                         return@addOnSuccessListener
                     }
-                    status.text = "正在检查本地语言模型…"
+                    sourceLanguage.text = TranslateLanguage.fromLanguageTag(sourceCode)
+                        ?.let { Locale(it).getDisplayLanguage(Locale.CHINESE) } ?: "已识别语言"
+                    status.text = "正在准备本地语言模型…"
                     val options = TranslatorOptions.Builder()
-                        .setSourceLanguage(sourceLanguage)
+                        .setSourceLanguage(sourceCode)
                         .setTargetLanguage(TranslateLanguage.CHINESE)
                         .build()
                     val translator = Translation.getClient(options)
                     val conditions = DownloadConditions.Builder().requireWifi().build()
                     translator.downloadModelIfNeeded(conditions)
                         .addOnSuccessListener {
-                            status.text = "正在本机翻译…"
+                            status.text = "正在设备本机翻译…"
                             translator.translate(textToTranslate)
                                 .addOnSuccessListener { translated ->
                                     output.text = translated
-                                    status.text = "翻译完成 · 本地处理"
+                                    status.text = "翻译完成 · 结果由本机生成"
                                     translateAction.isEnabled = true
+                                    translateAction.text = "重新翻译"
                                     translator.close()
                                     identifier.close()
                                 }
                                 .addOnFailureListener { error ->
                                     status.text = "翻译失败：${error.localizedMessage ?: "未知错误"}"
+                                    output.text = "请稍后重试"
                                     translateAction.isEnabled = true
+                                    translateAction.text = "重新翻译"
                                     translator.close()
                                     identifier.close()
                                 }
                         }
                         .addOnFailureListener { error ->
-                            status.text = "语言模型下载失败。请连接 Wi-Fi 后重试。"
+                            status.text = "本地模型下载失败，请连接 Wi-Fi 后重试。"
+                            output.text = "模型尚未准备好"
                             translateAction.isEnabled = true
+                            translateAction.text = "重新翻译"
                             translator.close()
                             identifier.close()
                         }
                 }
                 .addOnFailureListener { error ->
                     status.text = "语言识别失败：${error.localizedMessage ?: "未知错误"}"
+                    output.text = "请检查网络或稍后重试"
                     translateAction.isEnabled = true
+                    translateAction.text = "重新翻译"
                     identifier.close()
                 }
         }
+
         dialog.show()
+        dialog.window?.setBackgroundDrawable(ColorDrawable(Color.rgb(245, 248, 252)))
+        dialog.window?.setLayout(
+            android.view.WindowManager.LayoutParams.MATCH_PARENT,
+            android.view.WindowManager.LayoutParams.MATCH_PARENT
+        )
     }
 
     private fun showHistory() {
